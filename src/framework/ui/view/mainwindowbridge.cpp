@@ -156,7 +156,11 @@ void MainWindowBridge::toggleFullScreen()
     }
 
     if (isFullScreen()) {
+#ifdef Q_OS_ANDROID
+        m_window->setVisibility(QWindow::Windowed);
+#else
         m_window->setVisibility(m_windowVisibility);
+#endif
     } else {
         m_windowVisibility = m_window->visibility();
         m_window->setVisibility(QWindow::FullScreen);

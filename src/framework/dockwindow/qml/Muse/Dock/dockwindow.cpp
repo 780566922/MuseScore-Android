@@ -270,12 +270,19 @@ void DockWindow::loadPage(const QString& uri, const QVariantMap& params)
 
     if (isFirstOpening) {
         async::Async::call(this, [this, notifyAboutPageLoaded]() {
+#ifdef Q_OS_ANDROID
+            //! NOTE Tablets read scores edge to edge, so the system bars stay
+            //! out of the way from the start. View > Full screen can still
+            //! bring them back for the rest of the session.
+            m_mainWindow->windowHandle()->showFullScreen();
+#else
             if (!m_hasGeometryBeenRestored
                 || (m_mainWindow->windowHandle()->windowStates() & Qt::WindowFullScreen)) {
                 //! NOTE: show window as maximized if no geometry has been restored
                 //! or if the user had closed app in FullScreen mode
                 m_mainWindow->windowHandle()->showMaximized();
             }
+#endif
 
             notifyAboutPageLoaded();
         });

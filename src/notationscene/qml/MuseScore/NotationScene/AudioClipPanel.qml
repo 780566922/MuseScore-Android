@@ -50,8 +50,10 @@ Item {
         backgroundColor: ui.theme.backgroundPrimaryColor
         clipColor: ui.theme.accentColor
         waveColor: ui.theme.fontPrimaryColor
-        barLineColor: ui.theme.strokeColor
-        beatLineColor: ui.theme.buttonColor
+        barLineColor: Qt.rgba(ui.theme.fontPrimaryColor.r, ui.theme.fontPrimaryColor.g,
+                              ui.theme.fontPrimaryColor.b, 0.62)
+        beatLineColor: Qt.rgba(ui.theme.fontPrimaryColor.r, ui.theme.fontPrimaryColor.g,
+                               ui.theme.fontPrimaryColor.b, 0.36)
         markerColor: ui.theme.accentColor
         labelColor: ui.theme.fontPrimaryColor
         playbackCursorColor: ui.theme.accentColor

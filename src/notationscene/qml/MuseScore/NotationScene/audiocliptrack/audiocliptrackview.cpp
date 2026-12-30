@@ -516,15 +516,14 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
         return;
     }
 
-    //! NOTE The beats are drawn as a dotted grid over the whole height of the
-    //! track, so that each beat is a cell the wave can be read off, and the
-    //! measures plainly over that: it is where the measures fall that has to be
-    //! found at a glance when the clip is lined up.
-    paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, 0.0, Qt::DotLine);
-    paintMarks(painter, m_barTicks, m_barLineColor, 1.0, 0.0);
-    paintBarNumbers(painter);
-
     if (!m_wave.isValid()) {
+        //! NOTE The beats are drawn as a dashed grid over the whole height of
+        //! the track, and the measures plainly over that. When there is a wave
+        //! the same grid is drawn on top of it, so each beat stays readable
+        //! even where the wave is at its loudest.
+        paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, 0.0, Qt::CustomDashLine);
+        paintMarks(painter, m_barTicks, m_barLineColor, 2.0, 0.0);
+        paintBarNumbers(painter);
         paintViewOverview(painter);
         return;
     }
@@ -549,6 +548,13 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
     }
 
     paintWave(painter, clipStart, clipEnd);
+
+    //! NOTE The beat and bar grid sits over the wave, so it can still be read
+    //! across the loudest parts of the clip. Beats are dashed, bars are a
+    //! little heavier so the two are told apart at a glance.
+    paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, 0.0, Qt::CustomDashLine);
+    paintMarks(painter, m_barTicks, m_barLineColor, 2.0, 0.0);
+    paintBarNumbers(painter);
 
     //! NOTE An end of the clip that has been slid off the score is neither drawn
     //! nor heard, so it is pointed out rather than left to be missed.
@@ -600,7 +606,12 @@ void AudioClipTrackView::paintMarks(QPainter* painter, const std::vector<int>& t
     }
 
     QPen pen(color, lineWidth);
-    pen.setStyle(style);
+    if (style == Qt::CustomDashLine) {
+        pen.setCapStyle(Qt::FlatCap);
+        pen.setDashPattern(QVector<qreal>{ 4.0, 3.0 });
+    } else {
+        pen.setStyle(style);
+    }
     painter->setPen(pen);
     painter->drawLines(lines);
 }
@@ -652,8 +663,22 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
     }
 
     const double centerY = height() * 0.5;
-    const double maxAmplitude = height() * 0.44;
+    //! NOTE The wave is scaled by the loudest point in the whole clip, so that
+    //! peak reaches the top and bottom edges and every other point keeps its
+    //! proportion. Read straight from the clip envelope, it does not move with
+    //! the mixer or the clip gain: this is how loud the clip is, not how loud
+    //! it is being played.
+    const double maxAmplitude = std::max(height() * 0.5 - 1.0, 1.0);
     const double minAmplitude = 0.75;
+
+    double dataMax = 0.0;
+    for (const float value : m_wave.peaks) {
+        dataMax = std::max(dataMax, std::abs(double(value)));
+    }
+    for (const float value : m_wave.troughs) {
+        dataMax = std::max(dataMax, std::abs(double(value)));
+    }
+    const double amplitudeScale = dataMax > 1e-6 ? maxAmplitude / dataMax : 0.0;
 
     const double from = std::max(xForTick(clipStart), 0.0);
     const double to = std::min(xForTick(clipEnd), double(width()));
@@ -680,10 +705,12 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
         float rms = 0.f;
         envelopeBetween(firstTick, lastTick, peak, trough, rms);
 
-        const double amplitude = std::max(std::max(double(peak), double(-trough)) * maxAmplitude, minAmplitude);
+        const double rawAmplitude = std::max(double(peak), double(-trough));
+        const double amplitude = std::min(rawAmplitude * amplitudeScale, maxAmplitude);
+        const double drawnAmplitude = std::max(amplitude, minAmplitude);
 
-        tops[point] = QPointF(x, centerY - amplitude);
-        bottoms[point] = QPointF(x, centerY + amplitude);
+        tops[point] = QPointF(x, centerY - drawnAmplitude);
+        bottoms[point] = QPointF(x, centerY + drawnAmplitude);
     }
 
     m_wavePath.moveTo(tops.first());
