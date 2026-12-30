@@ -101,6 +101,37 @@ Item {
         }
     }
 
+    //! NOTE Whether an oversized accompaniment gets compressed when packed into
+    //! the project file. Kept beside the import button at the top-left and saved
+    //! in the project, so a slower device can turn it off for faster saves.
+    Rectangle {
+        id: compressToggleBox
+
+        z: 9
+        anchors.top: parent.top
+        anchors.left: importButtonBox.right
+        anchors.topMargin: 4
+        anchors.leftMargin: 4
+        height: 26
+        width: compressToggle.implicitWidth + 16
+        radius: 3
+        color: ui.theme.backgroundPrimaryColor
+        opacity: 0.9
+        visible: !root.collapsed && track.hasClip
+
+        CheckBox {
+            id: compressToggle
+
+            anchors.centerIn: parent
+            height: 24
+            text: qsTrc("notation", "压缩伴奏（实验）")
+            checked: track.compressAudioClipEnabled
+            onClicked: {
+                track.compressAudioClipEnabled = !checked
+            }
+        }
+    }
+
     //! NOTE A persistent hint, because touch users cannot discover a long-press
     //! gesture (or two-finger pinch) from a tooltip that never appears.
     Rectangle {

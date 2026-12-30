@@ -73,6 +73,7 @@ class AudioClipTrackView : public QQuickPaintedItem, public muse::Contextable, p
     QML_ELEMENT
 
     Q_PROPERTY(bool hasClip READ hasClip NOTIFY hasClipChanged)
+    Q_PROPERTY(bool compressAudioClipEnabled READ compressAudioClipEnabled WRITE setCompressAudioClipEnabled NOTIFY compressAudioClipEnabledChanged)
     Q_PROPERTY(int zoomPercentage READ zoomPercentage NOTIFY zoomChanged)
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY appearanceChanged)
     Q_PROPERTY(QColor clipColor READ clipColor WRITE setClipColor NOTIFY appearanceChanged)
@@ -92,6 +93,10 @@ public:
     explicit AudioClipTrackView(QQuickItem* parent = nullptr);
 
     bool hasClip() const;
+
+    //! Whether the accompaniment is compressed when saved into the project file.
+    bool compressAudioClipEnabled() const;
+    void setCompressAudioClipEnabled(bool enabled);
 
     //! How much of the score the track has been zoomed into, 100 being all of it.
     int zoomPercentage() const;
@@ -129,6 +134,7 @@ public:
 
 signals:
     void hasClipChanged();
+    void compressAudioClipEnabledChanged();
     void zoomChanged();
     void appearanceChanged();
 

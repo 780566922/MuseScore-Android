@@ -104,6 +104,11 @@ public:
     virtual void setAudioClipAndData(const AudioClipInfo& clip, const muse::ByteArray& data) = 0;
     virtual const muse::audio::AudioOutputParams& audioClipOutputParams() const = 0;
     virtual void setAudioClipOutputParams(const muse::audio::AudioOutputParams& params, bool notifySettingsChanged = true) = 0;
+    //! NOTE Whether an oversized accompaniment is compressed with AAC when packed
+    //! into the project file. Saved in the project so slower devices can opt out.
+    virtual bool compressAudioClip() const = 0;
+    virtual void setCompressAudioClip(bool compress) = 0;
+    virtual muse::async::Notification audioClipCompressionChanged() const = 0;
     virtual muse::async::Notification audioClipChanged() const = 0;
 
     virtual muse::async::Notification settingsChanged() const = 0;

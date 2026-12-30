@@ -54,5 +54,10 @@ public:
     //! The envelope is spread over `bucketCount` values however long the clip is.
     virtual AudioClipWave clipWave(size_t bucketCount) const = 0;
     virtual muse::async::Notification clipWaveChanged() const = 0;
+
+    //! Whether the accompaniment is compressed when packed into the project file.
+    virtual bool compressAudioClip() const = 0;
+    virtual void setCompressAudioClip(bool compress) = 0;
+    virtual muse::async::Notification compressAudioClipChanged() const = 0;
 };
 }

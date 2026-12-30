@@ -127,7 +127,11 @@ void AudioClipTrackView::componentComplete()
 
     if (waveProvider()) {
         waveProvider()->clipWaveChanged().onNotify(this, [this]() {
+            emit compressAudioClipEnabledChanged();
             rebuild();
+        });
+        waveProvider()->compressAudioClipChanged().onNotify(this, [this]() {
+            emit compressAudioClipEnabledChanged();
         });
     }
 
@@ -239,6 +243,23 @@ void AudioClipTrackView::rebuild()
 
     emit hasClipChanged();
     update();
+}
+
+bool AudioClipTrackView::compressAudioClipEnabled() const
+{
+    return waveProvider() ? waveProvider()->compressAudioClip() : true;
+}
+
+void AudioClipTrackView::setCompressAudioClipEnabled(bool enabled)
+{
+    if (compressAudioClipEnabled() == enabled) {
+        return;
+    }
+
+    if (waveProvider()) {
+        waveProvider()->setCompressAudioClip(enabled);
+    }
+    emit compressAudioClipEnabledChanged();
 }
 
 bool AudioClipTrackView::hasClip() const

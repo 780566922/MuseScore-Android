@@ -335,6 +335,32 @@ void ProjectAudioSettings::setAudioClipOutputParams(const muse::audio::AudioOutp
     }
 }
 
+bool ProjectAudioSettings::compressAudioClip() const
+{
+    return m_compressAudioClip;
+}
+
+void ProjectAudioSettings::setCompressAudioClip(bool compress)
+{
+    if (m_compressAudioClip == compress) {
+        return;
+    }
+
+    m_compressAudioClip = compress;
+    //! NOTE Drop the packed copy so the next save packs according to the new setting.
+    m_packedClipReady = false;
+    m_packedClipData.clear();
+    m_packedClipFileName.clear();
+
+    m_audioClipCompressionChanged.notify();
+    m_settingsChanged.notify();
+}
+
+muse::async::Notification ProjectAudioSettings::audioClipCompressionChanged() const
+{
+    return m_audioClipCompressionChanged;
+}
+
 muse::async::Notification ProjectAudioSettings::audioClipChanged() const
 {
     return m_audioClipChanged;
@@ -398,6 +424,7 @@ Ret ProjectAudioSettings::read(const engraving::MscReader& reader)
 
     QJsonObject audioClipObj = rootObj.value("audioClip").toObject();
     m_audioClip = audioClipFromJson(audioClipObj);
+    m_compressAudioClip = rootObj.value("compressAudioClip").toBool(true);
     m_audioClipOutputParams = outputParamsFromJson(rootObj.value("audioClipOut").toObject());
     {
         const QJsonObject clipOut = rootObj.value("audioClipOut").toObject();
@@ -444,6 +471,7 @@ Ret ProjectAudioSettings::write(engraving::MscWriter& writer, notation::INotatio
 
     rootObj["tracks"] = tracksArray;
     rootObj["activeSoundProfile"] = m_activeSoundProfileName.toQString();
+    rootObj["compressAudioClip"] = m_compressAudioClip;
 
     if (m_audioClip.isValid()) {
         if (!m_packedClipReady) {
@@ -471,6 +499,10 @@ void ProjectAudioSettings::preparePackedClip()
     m_packedClipReady = true;
     m_packedClipData = m_audioClipData;
     m_packedClipFileName = m_audioClip.fileName;
+
+    if (!m_compressAudioClip) {
+        return;
+    }
 
     muse::ByteArray packed;
     if (muse::audio::encode::AudioClipCompressor::compressToLimit(m_audioClipData, packed)

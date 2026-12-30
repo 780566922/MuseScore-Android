@@ -1611,6 +1611,26 @@ muse::async::Notification PlaybackController::clipWaveChanged() const
     return m_clipWaveChanged;
 }
 
+bool PlaybackController::compressAudioClip() const
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    return settings ? settings->compressAudioClip() : true;
+}
+
+void PlaybackController::setCompressAudioClip(bool compress)
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    if (settings) {
+        settings->setCompressAudioClip(compress);
+    }
+}
+
+muse::async::Notification PlaybackController::compressAudioClipChanged() const
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    return settings ? settings->audioClipCompressionChanged() : muse::async::Notification();
+}
+
 void PlaybackController::removeAudioClipTrack()
 {
     ++m_audioClipRequestId;

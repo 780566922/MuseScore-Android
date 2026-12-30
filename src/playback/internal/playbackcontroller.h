@@ -148,6 +148,9 @@ public:
 
     notation::AudioClipWave clipWave(size_t bucketCount) const override;
     muse::async::Notification clipWaveChanged() const override;
+    bool compressAudioClip() const override;
+    void setCompressAudioClip(bool compress) override;
+    muse::async::Notification compressAudioClipChanged() const override;
 
 private:
     muse::audio::IPlayerPtr currentPlayer() const;

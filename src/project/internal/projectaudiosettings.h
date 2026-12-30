@@ -77,6 +77,9 @@ public:
     void setAudioClipAndData(const AudioClipInfo& clip, const muse::ByteArray& data) override;
     const muse::audio::AudioOutputParams& audioClipOutputParams() const override;
     void setAudioClipOutputParams(const muse::audio::AudioOutputParams& params, bool notifySettingsChanged = true) override;
+    bool compressAudioClip() const override;
+    void setCompressAudioClip(bool compress) override;
+    muse::async::Notification audioClipCompressionChanged() const override;
     muse::async::Notification audioClipChanged() const override;
 
     muse::async::Notification settingsChanged() const override;
@@ -148,6 +151,8 @@ private:
     muse::ByteArray m_packedClipData;
     muse::String m_packedClipFileName;
     muse::audio::AudioOutputParams m_audioClipOutputParams;
+    bool m_compressAudioClip = true;
+    muse::async::Notification m_audioClipCompressionChanged;
     muse::async::Notification m_audioClipChanged;
 };
 
