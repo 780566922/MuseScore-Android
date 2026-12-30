@@ -129,6 +129,16 @@ RetVal2<TrackId, AudioParams> TrackSequence::addTrack(const std::string& trackNa
     trackPtr->setInputParams(requiredParams.in);
     trackPtr->setOutputParams(requiredParams.out);
 
+    //! NOTE A track can be added while the sequence is already playing (for
+    //! example when an accompaniment clip is attached or replaced during
+    //! playback). The newly resolved synth starts inactive and at position 0,
+    //! so put it in step with the mixer straight away. Without this the clip
+    //! stayed silent until the user paused and played again.
+    if (mixer()->isActive() && !channel.val->muted()) {
+        source->setIsActive(true);
+    }
+    source->seek(mixer()->playbackPosition());
+
     m_trackAboutToBeAdded.send(trackPtr);
     m_tracks.emplace(newId, trackPtr);
     m_trackAdded.send(newId);

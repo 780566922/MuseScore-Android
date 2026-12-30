@@ -1388,7 +1388,7 @@ void PlaybackController::setupAudioClipTrack()
     inParams.resourceMeta = meta;
     AudioOutputParams outParams = audioSettings()->audioClipOutputParams();
 
-    playback()->addTrack(m_currentSequenceId, muse::trc("playback", "Audio"), std::move(playbackData),
+    playback()->addTrack(m_currentSequenceId, muse::trc("playback", "伴奏"), std::move(playbackData),
                          AudioParams { std::move(inParams), std::move(outParams) })
     .onResolve(this, [this](const TrackId trackId, const AudioParams&) {
         m_audioClipTrackId = trackId;
@@ -1568,6 +1568,11 @@ void PlaybackController::subscribeOnAudioParamsChanges()
                                                        const TrackId trackId,
                                                        const AudioOutputParams& params) {
         if (sequenceId != m_currentSequenceId) {
+            return;
+        }
+
+        if (m_audioClipTrackId != 0 && trackId == m_audioClipTrackId) {
+            audioSettings()->setAudioClipOutputParams(params);
             return;
         }
 

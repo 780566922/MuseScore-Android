@@ -175,6 +175,11 @@ void MixerPanelModel::loadItems()
         }
     }
 
+    const TrackId audioClipTrackId = controller()->audioClipTrackId();
+    if (audioClipTrackId != 0) {
+        m_mixerChannelList.push_back(buildAudioFileChannelItem(audioClipTrackId));
+    }
+
     m_masterChannelItem = buildMasterChannelItem();
     m_mixerChannelList.append(m_masterChannelItem);
 
@@ -199,6 +204,13 @@ void MixerPanelModel::onTrackAdded(const TrackId& trackId)
         int index = resolveInsertIndex(instrumentTrackId);
 
         addItem(item, index);
+        return;
+    }
+
+    if (trackId == controller()->audioClipTrackId()) {
+        if (!findChannelItem(trackId)) {
+            addItem(buildAudioFileChannelItem(trackId), masterChannelIndex());
+        }
         return;
     }
 
@@ -543,6 +555,53 @@ MixerChannelItem* MixerPanelModel::buildAuxChannelItem(aux_channel_idx_t index, 
     connect(item, &MixerChannelItem::soloMuteStateChanged, this,
             [this, index](const notation::INotationSoloMuteState::SoloMuteState& state) {
         audioSettings()->setAuxSoloMuteState(index, state);
+    });
+
+    return item;
+}
+
+MixerChannelItem* MixerPanelModel::buildAudioFileChannelItem(const TrackId trackId)
+{
+    MixerChannelItem* item = new MixerChannelItem(this, MixerChannelItem::Type::AudioFile, true /*outputOnly*/, trackId);
+    item->setPanelSection(m_navigationSection);
+    item->setTitle(muse::qtrc("playback", "伴奏"));
+
+    playback()->trackName(m_currentTrackSequenceId, trackId)
+    .onResolve(this, [this, trackId](const RetVal<TrackName>& trackName) {
+        if (!trackName.ret) {
+            LOGE() << "unable to get track name, error: " << trackName.ret.toString();
+            return;
+        }
+
+        if (MixerChannelItem* channel = findChannelItem(trackId)) {
+            channel->setTitle(QString::fromStdString(trackName.val));
+        }
+    });
+
+    playback()->outputParams(m_currentTrackSequenceId, trackId)
+    .onResolve(this, [this, trackId](AudioOutputParams outParams) {
+        if (MixerChannelItem* channel = findChannelItem(trackId)) {
+            loadOutputParams(channel, std::move(outParams));
+        }
+    })
+    .onReject(this, [](int errCode, std::string text) {
+        LOGE() << "unable to get track output parameters, error code: " << errCode
+               << ", " << text;
+    });
+
+    playback()->signalChanges(m_currentTrackSequenceId, trackId)
+    .onResolve(this, [this, trackId](AudioSignalChanges signalChanges) {
+        if (MixerChannelItem* channel = findChannelItem(trackId)) {
+            channel->subscribeOnAudioSignalChanges(std::move(signalChanges));
+        }
+    })
+    .onReject(this, [](int errCode, std::string text) {
+        LOGE() << "unable to subscribe on audio signal changes from mixer channel, error code: " << errCode
+               << ", " << text;
+    });
+
+    connect(item, &MixerChannelItem::outputParamsChanged, this, [this, trackId](const AudioOutputParams& params) {
+        playback()->setOutputParams(m_currentTrackSequenceId, trackId, params);
     });
 
     return item;

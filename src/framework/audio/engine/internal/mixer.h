@@ -81,10 +81,12 @@ public:
 
     samples_t process(float* outBuffer, samples_t samplesPerChannel) override;
 
+    // IGetPlaybackPosition
+    msecs_t playbackPosition() const override;
+
 private:
     using TracksData = std::map<TrackId, std::vector<float> >;
 
-    msecs_t playbackPosition() const override;
     samples_t playbackPositionSamples() const override;
 
     void processTrackChannels(size_t outBufferSize, size_t samplesPerChannel, TracksData& outTracksData);

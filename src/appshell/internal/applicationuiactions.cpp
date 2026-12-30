@@ -199,6 +199,14 @@ const UiActionList ApplicationUiActions::m_actions = {
              IconCode::Code::MIXER,
              Checkable::Yes
              ),
+    UiAction("toggle-audio-panel",
+             mu::context::UiCtxProjectOpened,
+             mu::context::CTX_ANY,
+             TranslatableString("action", "伴奏"),
+             TranslatableString("action", "显示/隐藏伴奏面板"),
+             IconCode::Code::AUDIO,
+             Checkable::Yes
+             ),
     UiAction("toggle-piano-keyboard",
              mu::context::UiCtxProjectOpened,
              mu::context::CTX_ANY,
@@ -420,6 +428,7 @@ const QMap<ActionCode, DockName>& ApplicationUiActions::toggleDockActions()
 
         { "toggle-timeline", TIMELINE_PANEL_NAME },
         { "toggle-mixer", MIXER_PANEL_NAME },
+        { "toggle-audio-panel", AUDIO_PANEL_NAME },
         { "toggle-piano-keyboard", PIANO_KEYBOARD_PANEL_NAME },
         { TOGGLE_PERCUSSION_PANEL_ACTION_CODE, PERCUSSION_PANEL_NAME },
 

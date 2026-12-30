@@ -90,7 +90,7 @@ DockPage {
         Qt.callLater(pageModel.init)
     }
 
-    readonly property int verticalPanelDefaultWidth: root.width < 700 ? 180 : 300
+    readonly property int verticalPanelDefaultWidth: Qt.platform.os === "android" ? 300 : (root.width < 700 ? 180 : 300)
 
     readonly property int horizontalPanelMinHeight: 100
     readonly property int horizontalPanelMaxHeight: 520
@@ -127,7 +127,10 @@ DockPage {
             resizable: false
             separatorsVisible: false
 
-            alignment: DockToolBarAlignment.Center
+            //! NOTE On a tablet the top bar is too narrow for the centred
+            //! layout: it left hundreds of pixels empty on the left and pushed
+            //! the undo/redo buttons off the right edge of the screen.
+            alignment: Qt.platform.os === "android" ? DockToolBarAlignment.Left : DockToolBarAlignment.Center
             contentBottomPadding: 2
 
             navigationSection: root.topToolbarKeyNavSec
@@ -147,6 +150,10 @@ DockPage {
             separatorsVisible: false
             alignment: DockToolBarAlignment.Right
             resizable: !floating
+            //! NOTE On Android the notation toolbar is left aligned, so a
+            //! resizable right-hand toolbar stretches into the free space and
+            //! leaves a big gap between its content and the undo/redo buttons.
+            fitContentWidth: Qt.platform.os === "android"
 
             contentBottomPadding: floating ? 8 : 2
             contentTopPadding: floating ? 8 : 0
@@ -174,6 +181,10 @@ DockPage {
             separatorsVisible: false
             orientation: Qt.Horizontal
             alignment: DockToolBarAlignment.Right
+            //! NOTE When the extensions list is empty on Android this dock has
+            //! zero content. A resizable empty dock swallowed the free width
+            //! and pushed playback controls away from undo/redo.
+            resizable: false
 
             contentBottomPadding: floating ? 8 : 2
             contentTopPadding: floating ? 8 : 0
@@ -592,7 +603,7 @@ DockPage {
             id: audioPanel
 
             objectName: root.pageModel.audioPanelName()
-            title: qsTrc("appshell", "Audio")
+            title: qsTrc("appshell", "伴奏")
 
             height: 160
             minimumHeight: root.audioPanelCollapsed ? root.audioPanelCollapsedHeight : root.horizontalPanelMinHeight

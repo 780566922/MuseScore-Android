@@ -87,12 +87,13 @@ void AudioFileSource::setIsActive(bool active)
 
 msecs_t AudioFileSource::playbackPosition() const
 {
-    return static_cast<msecs_t>(m_positionSec * 1000.0);
+    //! NOTE: msecs_t is expressed in microseconds throughout the engine.
+    return static_cast<msecs_t>(m_positionSec * 1000000.0);
 }
 
 void AudioFileSource::setPlaybackPosition(const msecs_t newPosition)
 {
-    m_positionSec = static_cast<secs_t>(newPosition) / 1000.0;
+    m_positionSec = static_cast<secs_t>(newPosition) / 1000000.0;
 }
 
 unsigned int AudioFileSource::audioChannelsCount() const

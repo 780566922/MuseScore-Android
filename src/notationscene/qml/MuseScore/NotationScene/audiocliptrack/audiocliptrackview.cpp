@@ -578,7 +578,6 @@ void AudioClipTrackView::paintBarNumbers(QPainter* painter) const
 void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
 {
     m_wavePath = QPainterPath();
-    m_waveBodyPath = QPainterPath();
 
     if (!m_wave.isValid() || width() <= 0.0) {
         return;
@@ -586,7 +585,7 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
 
     const double centerY = height() * 0.5;
     const double maxAmplitude = height() * 0.44;
-    const double minAmplitude = 0.5;
+    const double minAmplitude = 0.75;
 
     const double from = std::max(xForTick(clipStart), 0.0);
     const double to = std::min(xForTick(clipEnd), double(width()));
@@ -596,14 +595,12 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
         return;
     }
 
-    //! NOTE One point per pixel of the track, each of them the furthest the
-    //! clip swings either way over the stretch it stands for: a hit is then as
-    //! tall as it is loud however far the track has been zoomed out, and it
-    //! cannot fall between two points and be lost.
+    //! NOTE A classic DAW-style waveform: one symmetric, filled envelope around
+    //! the centre line. Using the larger of the positive and negative extremes
+    //! keeps the top and bottom mirrored; the old two-layer peak/RMS fill made
+    //! the track look like a pair of uneven blocks rather than a wave.
     QVector<QPointF> tops(points);
     QVector<QPointF> bottoms(points);
-    QVector<QPointF> bodyTops(points);
-    QVector<QPointF> bodyBottoms(points);
 
     for (int point = 0; point < points; ++point) {
         const double x = from + double(point);
@@ -615,20 +612,12 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
         float rms = 0.f;
         envelopeBetween(firstTick, lastTick, peak, trough, rms);
 
-        const double up = std::max(double(peak) * maxAmplitude, minAmplitude);
-        const double down = std::max(double(-trough) * maxAmplitude, minAmplitude);
-        const double body = std::max(double(rms) * maxAmplitude, minAmplitude);
+        const double amplitude = std::max(std::max(double(peak), double(-trough)) * maxAmplitude, minAmplitude);
 
-        tops[point] = QPointF(x, centerY - up);
-        bottoms[point] = QPointF(x, centerY + down);
-        bodyTops[point] = QPointF(x, centerY - body);
-        bodyBottoms[point] = QPointF(x, centerY + body);
+        tops[point] = QPointF(x, centerY - amplitude);
+        bottoms[point] = QPointF(x, centerY + amplitude);
     }
 
-    //! NOTE The wave is drawn as one closed shape rather than as a line per
-    //! pixel: an outline run along the tops and back along the bottoms, which
-    //! is what lets it be filled and smoothed, so that it reads as a wave and
-    //! not as a row of blocks.
     m_wavePath.moveTo(tops.first());
     for (int point = 1; point < points; ++point) {
         m_wavePath.lineTo(tops[point]);
@@ -637,15 +626,6 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
         m_wavePath.lineTo(bottoms[point]);
     }
     m_wavePath.closeSubpath();
-
-    m_waveBodyPath.moveTo(bodyTops.first());
-    for (int point = 1; point < points; ++point) {
-        m_waveBodyPath.lineTo(bodyTops[point]);
-    }
-    for (int point = points - 1; point >= 0; --point) {
-        m_waveBodyPath.lineTo(bodyBottoms[point]);
-    }
-    m_waveBodyPath.closeSubpath();
 }
 
 void AudioClipTrackView::paintWave(QPainter* painter, double clipStart, double clipEnd)
@@ -662,18 +642,23 @@ void AudioClipTrackView::paintWave(QPainter* painter, double clipStart, double c
         return;
     }
 
+    const double left = std::max(xForTick(clipStart), 0.0);
+    const double right = std::min(xForTick(clipEnd), double(width()));
+
+    if (right > left) {
+        QColor centerLine = m_waveColor;
+        centerLine.setAlpha(90);
+        painter->setPen(QPen(centerLine, 1.0));
+        painter->drawLine(QPointF(left, height() * 0.5), QPointF(right, height() * 0.5));
+    }
+
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
 
-    QColor outline = m_waveColor;
-    outline.setAlpha(110);
-    painter->setBrush(outline);
+    QColor wave = m_waveColor;
+    wave.setAlpha(205);
+    painter->setBrush(wave);
     painter->drawPath(m_wavePath);
-
-    QColor body = m_waveColor;
-    body.setAlpha(230);
-    painter->setBrush(body);
-    painter->drawPath(m_waveBodyPath);
 
     painter->setRenderHint(QPainter::Antialiasing, false);
 }
@@ -1271,6 +1256,13 @@ void AudioClipTrackView::removeClip()
 {
     if (actionsDispatcher()) {
         actionsDispatcher()->dispatch("detach-audio-clip");
+    }
+}
+
+void AudioClipTrackView::importAudio()
+{
+    if (actionsDispatcher()) {
+        actionsDispatcher()->dispatch("attach-audio-clip");
     }
 }
 

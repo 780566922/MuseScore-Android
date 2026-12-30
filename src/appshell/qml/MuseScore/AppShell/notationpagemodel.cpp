@@ -62,6 +62,7 @@ void NotationPageModel::init()
 
     globalContext()->currentNotationChanged().onNotify(this, [this]() {
         onNotationChanged();
+        m_audioClipAutoShown = false;
         scheduleUpdateDrumsetPanelVisibility();
         scheduleUpdatePercussionPanelVisibility();
         scheduleUpdateAudioPanelVisibility();
@@ -401,16 +402,25 @@ void NotationPageModel::doUpdateAudioPanelVisibility()
         return;
     }
 
-    //! NOTE The panel is of no use without a clip, so it is opened by itself
-    //! when one is attached, and stays out of the way when there is none.
-    const bool open = audioClipWaveProvider()->clipWave(1).isValid()
-                      && notationSceneConfiguration()->isAudioClipVisible();
+    const bool hasClip = audioClipWaveProvider()->clipWave(1).isValid();
 
-    if (open == window->isDockOpen(AUDIO_PANEL_NAME)) {
+    if (!hasClip) {
+        m_audioClipAutoShown = false;
         return;
     }
 
-    dispatcher()->dispatch("dock-set-open", ActionData::make_arg2<QString, bool>(AUDIO_PANEL_NAME, open));
+    //! NOTE Opening the panel is handled by the top-bar "音频" toggle, so it can
+    //! also be opened when no clip exists yet. Only auto-show it the first time
+    //! a clip appears; after that the user's choice to hide it must be kept.
+    if (m_audioClipAutoShown) {
+        return;
+    }
+
+    m_audioClipAutoShown = true;
+
+    if (!window->isDockOpen(AUDIO_PANEL_NAME)) {
+        dispatcher()->dispatch("dock-set-open", ActionData::make_arg2<QString, bool>(AUDIO_PANEL_NAME, true));
+    }
 }
 
 void NotationPageModel::scheduleUpdateExtensionsToolBarVisibility()

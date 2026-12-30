@@ -55,8 +55,66 @@ Item {
     StyledTextLabel {
         anchors.centerIn: parent
         visible: !root.collapsed && !track.hasClip
-        text: qsTrc("notation", "No audio. Drag an audio file onto the score to attach one.")
+        text: qsTrc("notation", "还没有伴奏音频，点击左上角“导入伴奏”添加")
         color: ui.theme.fontPrimaryColor
+    }
+
+    //! NOTE The panel can be opened before a clip exists, so it must carry its
+    //! own import entry instead of relying only on dragging a file onto the
+    //! score.
+    Rectangle {
+        id: importButtonBox
+
+        z: 10
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.margins: 4
+        height: 26
+        width: importButton.implicitWidth + 8
+        radius: 3
+        color: ui.theme.backgroundPrimaryColor
+        opacity: 0.9
+        visible: !root.collapsed
+
+        FlatButton {
+            id: importButton
+
+            anchors.centerIn: parent
+            height: 24
+            transparent: true
+            icon: IconCode.AUDIO
+            iconFont: ui.theme.toolbarIconsFont
+            text: track.hasClip ? qsTrc("notation", "更换伴奏") : qsTrc("notation", "导入伴奏")
+            toolTipTitle: qsTrc("notation", "选择伴奏音频文件")
+            accessible.name: text
+
+            onClicked: {
+                track.importAudio()
+            }
+        }
+    }
+
+    //! NOTE A persistent hint, because touch users cannot discover a long-press
+    //! gesture (or two-finger pinch) from a tooltip that never appears.
+    Rectangle {
+        z: 10
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 5
+        height: 24
+        width: hintLabel.implicitWidth + 14
+        radius: 12
+        color: ui.theme.backgroundPrimaryColor
+        opacity: 0.82
+        visible: !root.collapsed && track.hasClip
+
+        StyledTextLabel {
+            id: hintLabel
+
+            anchors.centerIn: parent
+            text: qsTrc("notation", "双指缩放 · 长按波形拖动调整位置")
+            color: ui.theme.fontPrimaryColor
+        }
     }
 
     //! NOTE The collapsed strip: the music is still there, so keep a clear way
@@ -64,6 +122,7 @@ Item {
     Rectangle {
         id: collapsedBar
 
+        z: 20
         anchors.fill: parent
         visible: root.collapsed
         color: ui.theme.backgroundPrimaryColor
@@ -79,7 +138,7 @@ Item {
             anchors.centerIn: parent
             icon: IconCode.ARROW_UP
             iconFont: ui.theme.toolbarIconsFont
-            text: qsTrc("notation", "展开伴奏波形")
+            text: qsTrc("notation", "伴奏波形已收起 · 点击展开")
             transparent: true
             onClicked: {
                 root.collapsed = false
@@ -92,6 +151,7 @@ Item {
     Rectangle {
         id: zoomControls
 
+        z: 10
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: 4
@@ -116,9 +176,9 @@ Item {
                 icon: IconCode.ARROW_DOWN
                 iconFont: ui.theme.toolbarIconsFont
 
-                width: height
                 height: 24
                 transparent: true
+                text: qsTrc("notation", "收起")
 
                 toolTipTitle: qsTrc("notation", "收起波形条（音乐继续播放）")
                 accessible.name: qsTrc("notation", "收起波形条")
@@ -136,8 +196,8 @@ Item {
                 height: 24
                 transparent: true
 
-                toolTipTitle: qsTrc("notation", "Zoom out")
-                accessible.name: qsTrc("notation", "Zoom out")
+                toolTipTitle: qsTrc("notation", "缩小")
+                accessible.name: qsTrc("notation", "缩小")
 
                 onClicked: {
                     track.zoomOut()
@@ -152,8 +212,8 @@ Item {
                 height: 24
                 transparent: true
 
-                toolTipTitle: qsTrc("notation", "Zoom in")
-                accessible.name: qsTrc("notation", "Zoom in")
+                toolTipTitle: qsTrc("notation", "放大")
+                accessible.name: qsTrc("notation", "放大")
 
                 onClicked: {
                     track.zoomIn()
@@ -161,13 +221,13 @@ Item {
             }
 
             FlatButton {
-                text: qsTrc("notation", "Fit")
+                text: qsTrc("notation", "全览")
 
                 height: 24
                 transparent: true
 
-                toolTipTitle: qsTrc("notation", "Zoom to fit the whole score")
-                accessible.name: qsTrc("notation", "Zoom to fit the whole score")
+                toolTipTitle: qsTrc("notation", "全览整段伴奏")
+                accessible.name: qsTrc("notation", "全览整段伴奏")
 
                 onClicked: {
                     track.zoomToFit()

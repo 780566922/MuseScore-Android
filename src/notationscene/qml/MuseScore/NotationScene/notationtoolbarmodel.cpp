@@ -48,13 +48,14 @@ void NotationToolBarModel::load()
         items << item;
     }
 
-    //! NOTE A direct way to bring an accompaniment into the score from the top
-    //! bar, next to the parts and mixer buttons. The file menu still has it too.
-    ToolBarItem* attachAudioItem = makeItem("attach-audio-clip", muse::TranslatableString("notation", "导入伴奏"));
-    if (attachAudioItem) {
-        attachAudioItem->setShowTitle(true);
-        attachAudioItem->setIsTitleBold(true);
-        items << attachAudioItem;
+    //! NOTE The top-bar "伴奏" button is the on/off switch of the accompaniment
+    //! panel: it opens the panel (even when no clip is attached yet) and closes
+    //! it again on the next tap. Importing a file lives inside the panel.
+    ToolBarItem* audioPanelItem = makeItem("toggle-audio-panel", muse::TranslatableString("notation", "伴奏"));
+    if (audioPanelItem) {
+        audioPanelItem->setShowTitle(true);
+        audioPanelItem->setIsTitleBold(true);
+        items << audioPanelItem;
     }
 
     setItems(items);

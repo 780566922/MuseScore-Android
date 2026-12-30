@@ -105,6 +105,8 @@ private:
     void scheduleUpdateAudioPanelVisibility();
     void doUpdateAudioPanelVisibility();
 
+    bool m_audioClipAutoShown = false;
+
     void scheduleUpdateExtensionsToolBarVisibility();
     void doUpdateExtensionsToolBarVisibility();
 

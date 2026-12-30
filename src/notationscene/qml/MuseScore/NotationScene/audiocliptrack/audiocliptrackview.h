@@ -123,6 +123,7 @@ public:
     Q_INVOKABLE void pinchZoom(qreal x, qreal factor);
 
     Q_INVOKABLE void removeClip();
+    Q_INVOKABLE void importAudio();
 
 signals:
     void hasClipChanged();
@@ -258,7 +259,6 @@ private:
     //! average, which is what makes a loud hit read as a solid one and a quiet
     //! stretch as a thin one.
     QPainterPath m_wavePath;
-    QPainterPath m_waveBodyPath;
 
     QTimer m_playbackCursorTimer;
     QElapsedTimer m_elapsedTimer;

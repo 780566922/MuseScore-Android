@@ -39,6 +39,10 @@ DockToolBarView {
 
     property int thickness: 36
 
+    //! NOTE Docks that should shrink to their own content when docked (instead
+    //! of taking the leftover width of a dock area) can opt in with this.
+    property bool fitContentWidth: false
+
     readonly property bool isVertical: root.orientation === Qt.Vertical
 
     minimumWidth: root.inited ? Math.min(root.contentWidth, root.maximumWidth) : prv.minimumLength
@@ -121,7 +125,8 @@ DockToolBarView {
                 contentWidth: prv.gripButtonWidth + contentLoader.implicitWidth
                 contentHeight: Math.max(prv.gripButtonHeight, contentLoader.implicitHeight + root.contentBottomPadding + root.contentTopPadding)
 
-                maximumWidth: (root.inited && root.floating && !root.resizable) ? root.contentWidth : prv.maximumLength
+                maximumWidth: (root.inited && ((root.floating && !root.resizable) || (root.fitContentWidth && !root.floating)))
+                              ? root.contentWidth : prv.maximumLength
                 maximumHeight: (root.inited && root.floating && !root.resizable) ? root.contentHeight : root.thickness
             }
 
