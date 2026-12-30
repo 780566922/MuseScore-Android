@@ -100,6 +100,7 @@ private:
     QPointer<QNetworkReply> m_downloadReply;
     QTimer* m_checkTimeout = nullptr;
     QTimer* m_downloadTimeout = nullptr;
+    QTimer* m_retryTimer = nullptr;
     QFile* m_downloadFile = nullptr;
 
     QString m_state = "idle";
@@ -111,7 +112,7 @@ private:
     double m_progress = 0.0;
     bool m_hasUpdate = false;
     bool m_silentCheck = false;
-    int m_downloadReceived = 0;
+    qint64 m_downloadReceived = 0;
     qint64 m_downloadTotal = 0;
     int m_mirrorIndex = 0;
     QVector<Asset> m_assets;

@@ -272,11 +272,16 @@ void PlaybackController::reset()
 
 void PlaybackController::seekRawTick(const midi::tick_t tick, const bool flushSound)
 {
+    const INotationPlaybackPtr playback = notationPlayback();
+    if (!playback) {
+        return;
+    }
+
     if (m_currentTick == tick) {
         return;
     }
 
-    RetVal<midi::tick_t> playedTick = notationPlayback()->playPositionTickByRawTick(tick);
+    RetVal<midi::tick_t> playedTick = playback->playPositionTickByRawTick(tick);
     if (!playedTick.ret) {
         return;
     }
@@ -1420,6 +1425,7 @@ void PlaybackController::setupAudioClipTrack()
         }
         m_audioClipTrackId = trackId;
         m_trackAdded.send(trackId);
+        updateSoloMuteStates();
     })
     .onReject(this, [](int code, const std::string& msg) {
         LOGE() << "can't add the audio clip track, code: [" << code << "] " << msg;
@@ -1442,6 +1448,9 @@ muse::audio::secs_t PlaybackController::audioClipStartSec(int startTick) const
 
     const int scoreEndTick = score->lastMeasureMM() ? score->lastMeasureMM()->endTick().ticks() : 0;
     const double ticksPerSecond = double(Constants::DIVISION) * tempoBpsAtTick(score, 0);
+    if (ticksPerSecond <= 0.0) {
+        return 0.0;
+    }
 
     //! NOTE A clip may be dragged before the first measure or past the last
     //! one. The score's timeline is extrapolated at the tempo of its edge in
@@ -1453,6 +1462,9 @@ muse::audio::secs_t PlaybackController::audioClipStartSec(int startTick) const
 
     if (startTick >= scoreEndTick) {
         const double endTempoTicks = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
+        if (endTempoTicks <= 0.0) {
+            return playback->totalPlayTime();
+        }
         return playback->totalPlayTime() + double(startTick - scoreEndTick) / endTempoTicks;
     }
 
@@ -1499,6 +1511,12 @@ muse::Ret PlaybackController::attachAudioClip(const muse::io::path_t& path)
     project::AudioClipInfo clip = audioSettings()->audioClip();
     const muse::String previousName = clip.fileName;
     clip.fileName = muse::io::filename(path).toString();
+    if (previousName != clip.fileName) {
+        // A newly chosen file must not inherit the trim offsets of the one it
+        // replaces: they were meaningful only for the old audio.
+        clip.inOffset = 0.0;
+        clip.outOffset = -1.0;
+    }
 
     // Decode once and register the clip under its id; the settings notification
     // that follows reuses this decoded data instead of decoding it again.
@@ -1648,7 +1666,22 @@ void PlaybackController::subscribeOnAudioParamsChanges()
         }
 
         if (m_audioClipTrackId != 0 && trackId == m_audioClipTrackId) {
-            audioSettings()->setAudioClipOutputParams(params);
+            const AudioOutputParams stored = audioSettings()->audioClipOutputParams();
+            const bool soloChanged = stored.solo != params.solo;
+            if (params.forceMute) {
+                // Force-mute is derived from another track's solo state; it must
+                // not overwrite the user's own mute switch.
+                AudioOutputParams persisted = params;
+                persisted.forceMute = false;
+                persisted.muted = stored.muted;
+                persisted.solo = stored.solo;
+                audioSettings()->setAudioClipOutputParams(persisted);
+            } else {
+                audioSettings()->setAudioClipOutputParams(params);
+            }
+            if (soloChanged) {
+                updateSoloMuteStates();
+            }
             return;
         }
 
@@ -1796,17 +1829,22 @@ void PlaybackController::updateSoloMuteStates()
     TRACEFUNC;
 
     InstrumentTrackIdSet existingTrackIdSet = notationPlayback()->existingTrackIdSet();
-    bool hasSolo = false;
+    bool scoreHasSolo = false;
 
     for (const InstrumentTrackId& instrumentTrackId : existingTrackIdSet) {
         if (instrumentTrackId == notationPlayback()->metronomeTrackId()) {
             continue;
         }
         if (m_notation->soloMuteState()->trackSoloMuteState(instrumentTrackId).solo) {
-            hasSolo = true;
+            scoreHasSolo = true;
             break;
         }
     }
+
+    const bool clipValid = audioSettings()->audioClip().isValid();
+    const AudioOutputParams clipStoredParams = audioSettings()->audioClipOutputParams();
+    const bool clipSolo = clipValid && clipStoredParams.solo;
+    const bool hasSolo = scoreHasSolo || clipSolo;
 
     InstrumentTrackIdSet allowedInstrumentTrackIdSet = instrumentTrackIdSetForRangePlayback();
     bool isRangePlaybackMode = !m_isExportingAudio && selection()->isRange() && !allowedInstrumentTrackIdSet.empty();
@@ -1841,6 +1879,14 @@ void PlaybackController::updateSoloMuteStates()
 
         audio::TrackId trackId = m_instrumentTrackIdMap.at(instrumentTrackId);
         playback()->setOutputParams(m_currentSequenceId, trackId, std::move(params));
+    }
+
+    if (clipValid && m_audioClipTrackId != 0) {
+        AudioOutputParams clipParams = clipStoredParams;
+        const bool clipForceMute = scoreHasSolo && !clipParams.solo;
+        clipParams.muted = clipStoredParams.muted || clipForceMute;
+        clipParams.forceMute = clipForceMute;
+        playback()->setOutputParams(m_currentSequenceId, m_audioClipTrackId, std::move(clipParams));
     }
 
     updateAuxMuteStates();

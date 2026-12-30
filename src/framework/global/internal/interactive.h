@@ -89,6 +89,7 @@ public:
                                     bool confirmOverwrite = true) override;
 
 #ifdef Q_OS_ANDROID
+    bool isAndroidSafStagedPath(const io::path_t& path) const override;
     Ret commitAndroidSafSave(const io::path_t& stagedFile) const override;
     Ret commitAndroidSafSaveMulti(const io::paths_t& stagedFiles, const io::path_t& baseStagedFile) const override;
 #endif

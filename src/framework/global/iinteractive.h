@@ -223,6 +223,14 @@ public:
     virtual io::path_t selectSavingFileSync(const std::string& title, const io::path_t& path, const std::vector<std::string>& filter,
                                             bool confirmOverwrite = true) = 0;
 
+    //! Android: whether `path` is an app-private staging file created by the file
+    //! dialogs (as opposed to a real destination in shared storage).
+    virtual bool isAndroidSafStagedPath(const io::path_t& path) const
+    {
+        (void)path;
+        return false;
+    }
+
     //! Android SAF: copy a staged local file back to the content URI chosen by the user.
     virtual Ret commitAndroidSafSave(const io::path_t& stagedFile) const
     {

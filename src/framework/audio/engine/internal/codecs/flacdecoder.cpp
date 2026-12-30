@@ -50,6 +50,12 @@ public:
 protected:
     ::FLAC__StreamDecoderReadStatus read_callback(FLAC__byte buffer[], size_t* bytes) override
     {
+        if (!bytes || *bytes == 0) {
+            return ::FLAC__STREAM_DECODER_READ_STATUS_ABORT;
+        }
+        if (m_read > m_size) {
+            return ::FLAC__STREAM_DECODER_READ_STATUS_ABORT;
+        }
         const size_t left = m_size - m_read;
         if (left == 0) {
             *bytes = 0;
@@ -123,6 +129,8 @@ private:
 
 bool FlacDecoder::decodeMemory(const ByteArray& data, AudioData& out)
 {
+    out = AudioData();
+
     if (data.size() < FLAC_MAGIC_SIZE || std::memcmp(data.constData(), FLAC_MAGIC, FLAC_MAGIC_SIZE) != 0) {
         return false;
     }

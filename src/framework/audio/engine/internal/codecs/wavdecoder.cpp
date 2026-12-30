@@ -130,6 +130,8 @@ bool WavDecoder::decodeMemory(const ByteArray& data, AudioData& out)
         return false;
     }
 
+    out = AudioData();
+
     uint16_t formatTag = 0;
     uint16_t channels = 0;
     uint32_t sampleRate = 0;
@@ -144,8 +146,11 @@ bool WavDecoder::decodeMemory(const ByteArray& data, AudioData& out)
         std::memcpy(header.id, bytes + pos, 4);
         header.size = readU32LE(bytes + pos + 4);
 
-        const uint8_t* body = bytes + pos + 8;
-        size_t bodySize = std::min<size_t>(header.size, size - (pos + 8));
+        const size_t bodyOffset = pos + 8;
+        const uint64_t declaredSize = uint64_t(header.size);
+        const size_t remaining = size - bodyOffset;
+        const size_t bodySize = size_t(std::min<uint64_t>(declaredSize, remaining));
+        const uint8_t* body = bytes + bodyOffset;
 
         if (chunkIdEquals(header.id, "fmt ")) {
             // audioFormat(2) + channels(2) + sampleRate(4) + byteRate(4) + blockAlign(2) + bits(2)
@@ -172,8 +177,13 @@ bool WavDecoder::decodeMemory(const ByteArray& data, AudioData& out)
             dataChunkSize = bodySize;
         }
 
-        // chunks are padded to an even length
-        pos += 8 + header.size + (header.size % 2);
+        // chunks are padded to an even length; do the arithmetic in 64 bits so
+        // a bogus size (e.g. 0xffffffff) cannot wrap and loop forever.
+        const uint64_t chunkSize = declaredSize + (declaredSize & 1U);
+        if (chunkSize > uint64_t(remaining)) {
+            break;
+        }
+        pos = bodyOffset + size_t(chunkSize);
     }
 
     if (formatTag != WAVE_FORMAT_PCM && formatTag != WAVE_FORMAT_IEEE_FLOAT) {
@@ -181,7 +191,11 @@ bool WavDecoder::decodeMemory(const ByteArray& data, AudioData& out)
         return false;
     }
 
-    if (channels == 0 || sampleRate == 0 || bitsPerSample == 0 || bitsPerSample % 8 != 0) {
+    const bool isFloat = (formatTag == WAVE_FORMAT_IEEE_FLOAT);
+    const bool validBits = isFloat
+                           ? (bitsPerSample == 32 || bitsPerSample == 64)
+                           : (bitsPerSample == 8 || bitsPerSample == 16 || bitsPerSample == 24 || bitsPerSample == 32);
+    if (channels == 0 || sampleRate == 0 || !validBits) {
         LOGE() << "unsupported wave properties, channels: " << channels
                << ", sampleRate: " << sampleRate
                << ", bitsPerSample: " << bitsPerSample;
@@ -200,8 +214,6 @@ bool WavDecoder::decodeMemory(const ByteArray& data, AudioData& out)
         LOGE() << "empty data chunk";
         return false;
     }
-
-    const bool isFloat = (formatTag == WAVE_FORMAT_IEEE_FLOAT);
 
     out.sampleRate = sampleRate;
     out.channels = channels;

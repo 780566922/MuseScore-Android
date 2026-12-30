@@ -133,7 +133,8 @@ RetVal<muse::io::path_t> ExportProjectScenario::askExportPath(const INotationPtr
     const std::string baseSuffix = io::suffix(base);
     int counter = 1;
     while (fileSystem()->exists(candidate)) {
-        candidate = io::path_t(baseDir + "/" + baseStem + " (" + std::to_string(counter) + ")." + baseSuffix);
+        candidate = io::path_t(baseDir + "/" + baseStem + " (" + std::to_string(counter) + ")"
+                               + (baseSuffix.empty() ? std::string() : "." + baseSuffix));
         ++counter;
     }
     exportPath.val = candidate;
@@ -429,7 +430,10 @@ muse::io::path_t ExportProjectScenario::completeExportPath(const muse::io::path_
         result += "-" + std::to_string(pageIndex + 1);
     }
 
-    result += "." + io::suffix(basePath);
+    const std::string suffix = io::suffix(basePath);
+    if (!suffix.empty()) {
+        result += "." + suffix;
+    }
 
     return result;
 }

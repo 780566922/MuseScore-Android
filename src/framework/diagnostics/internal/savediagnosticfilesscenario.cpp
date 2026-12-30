@@ -75,7 +75,9 @@ Ret SaveDiagnosticFilesScenario::saveDiagnosticFiles()
     if (!interactive()->commitAndroidSafSave(path)) {
         return make_ret(Ret::Code::UnknownError);
     }
-    QFile::remove(path.toQString());
+    if (interactive()->isAndroidSafStagedPath(path)) {
+        QFile::remove(path.toQString());
+    }
 #endif
 
     interactive()->revealInFileBrowser(path);

@@ -952,7 +952,9 @@ bool PaletteProvider::savePalette(const QModelIndex& index)
     if (!interactive()->commitAndroidSafSave(path)) {
         return false;
     }
-    QFile::remove(path);
+    if (interactive()->isAndroidSafStagedPath(path)) {
+        QFile::remove(path);
+    }
 #endif
     return true;
 }

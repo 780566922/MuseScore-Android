@@ -124,6 +124,7 @@ private:
 
     QJsonObject buildAuxObject(muse::audio::aux_channel_idx_t index, const muse::audio::AudioOutputParams& params) const;
     QJsonObject buildTrackObject(notation::INotationSoloMuteStatePtr masterSoloMuteStatePtr, const engraving::InstrumentTrackId& id) const;
+    void preparePackedClip();
 
     muse::audio::AudioOutputParams m_masterOutputParams;
 
@@ -141,6 +142,11 @@ private:
 
     AudioClipInfo m_audioClip;
     muse::ByteArray m_audioClipData;
+    //! Cached copy of the clip as it will be written into the package; an
+    //! oversized clip is re-encoded to MP3 once so later saves are cheap.
+    bool m_packedClipReady = false;
+    muse::ByteArray m_packedClipData;
+    muse::String m_packedClipFileName;
     muse::audio::AudioOutputParams m_audioClipOutputParams;
     muse::async::Notification m_audioClipChanged;
 };

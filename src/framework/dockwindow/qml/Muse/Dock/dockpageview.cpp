@@ -212,7 +212,21 @@ bool DockPageView::isDockOpen(const QString& dockName) const
 
 void DockPageView::toggleDock(const QString& dockName)
 {
-    setDockOpen(dockName, !isDockOpen(dockName));
+    DockBase* dock = dockByName(dockName);
+    if (!dock) {
+        return;
+    }
+
+    //! NOTE When another panel tab in the same dock area is active, a toolbar
+    //! toggle must first bring its own panel to the front instead of closing
+    //! the panel behind the visible one. Only an already active panel toggles
+    //! closed on the next press.
+    if (dock->isOpen() && !dock->isCurrentTab()) {
+        dock->setAsCurrentTab();
+        return;
+    }
+
+    setDockOpen(dockName, !dock->isOpen());
 }
 
 void DockPageView::setDockOpen(const QString& dockName, bool open)

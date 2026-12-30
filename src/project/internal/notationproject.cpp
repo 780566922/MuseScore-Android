@@ -47,6 +47,7 @@
 #include "iprojectautosaver.h"
 #include "notation/internal/masternotation.h"
 #include "notation/notationerrors.h"
+#include "gpbackingtrack.h"
 #include "projectaudiosettings.h"
 #include "projectfileinfoprovider.h"
 #include "projecterrors.h"
@@ -327,6 +328,17 @@ Ret NotationProject::doImport(const muse::io::path_t& path, const OpenParams& op
 
     // Setup audio settings
     m_projectAudioSettings->makeDefault();
+
+    // Guitar Pro 7/8 can embed a backing track together with sync points.
+    // Attach that audio as the project's accompaniment and apply its offset.
+    if (GpBackingTrackReader::isGuitarProSuffix(suffix)) {
+        GpBackingTrackReader::Result backing = GpBackingTrackReader::read(path, score);
+        if (backing.valid) {
+            m_projectAudioSettings->setAudioClipAndData(backing.clip, backing.data);
+            LOGI() << "attached Guitar Pro backing track: startTick " << backing.clip.startTick
+                   << ", inOffset " << backing.clip.inOffset << " s, bytes " << backing.data.size();
+        }
+    }
 
     // Setup view state
     m_masterNotation->notation()->viewState()->makeDefault();

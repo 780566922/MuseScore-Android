@@ -222,7 +222,9 @@ void ShortcutsModel::exportShortcutsToFile()
         LOGE() << "Failed to commit exported shortcuts to the chosen document";
         return;
     }
-    QFile::remove(path.toQString());
+    if (interactive()->isAndroidSafStagedPath(path)) {
+        QFile::remove(path.toQString());
+    }
 #endif
 }
 

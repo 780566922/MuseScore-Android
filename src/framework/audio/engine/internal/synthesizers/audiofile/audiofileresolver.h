@@ -23,6 +23,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 #include "../../../isynthresolver.h"
@@ -77,6 +78,7 @@ private:
     };
 
     std::unordered_map<audio::AudioResourceId, Clip> m_clips;
+    mutable std::mutex m_mutex;
     modularity::ContextPtr m_iocCtx;
 };
 

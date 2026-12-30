@@ -40,6 +40,8 @@ using namespace muse::audio::codec;
 
 bool Mp3Decoder::decodeMemory(const ByteArray& data, AudioData& out)
 {
+    out = AudioData();
+
     drmp3 mp3;
     std::memset(&mp3, 0, sizeof(mp3));
 

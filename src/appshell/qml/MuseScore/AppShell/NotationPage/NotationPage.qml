@@ -90,7 +90,17 @@ DockPage {
         Qt.callLater(pageModel.init)
     }
 
-    readonly property int verticalPanelDefaultWidth: Qt.platform.os === "android" ? 300 : (root.width < 700 ? 180 : 300)
+    //! NOTE A DockPage item itself stays at 0x0; the real viewport lives on
+    //! the window. Geometry maths here must use the window, otherwise the
+    //! tablet always fell back to the smallest panel sizes and a 120dp cap.
+    readonly property real viewportWidth: Window.window && Window.window.width > 0
+                                          ? Window.window.width : root.width
+    readonly property real viewportHeight: Window.window && Window.window.height > 0
+                                           ? Window.window.height : root.height
+
+    readonly property int verticalPanelDefaultWidth: Qt.platform.os === "android"
+                                                     ? Math.min(300, Math.max(180, Math.round(root.viewportWidth * 0.30)))
+                                                     : (root.viewportWidth < 700 ? 180 : 300)
 
     readonly property int horizontalPanelMinHeight: 100
     readonly property int horizontalPanelMaxHeight: 520
@@ -99,14 +109,47 @@ DockPage {
     readonly property int audioPanelMinExpandedHeight: 120
     //! NOTE: allow the waveform to grow tall on Android as well, so quiet or
     //! dense clips can be inspected clearly without hiding the whole score.
-    readonly property int audioPanelMaxHeight: Qt.platform.os === "android"
-                                              ? Math.max(320, Math.min(root.horizontalPanelMaxHeight, Math.round(root.height * 0.55)))
-                                              : root.horizontalPanelMaxHeight
+    // Always leave some room for the score, and never let the maximum fall
+    // below the minimum the resizer enforces.
+    function audioPanelMaxAllowedHeight() {
+        const viewportHeight = root.viewportHeight
+        const available = Math.max(root.audioPanelMinExpandedHeight, viewportHeight - 120)
+        const preferred = Math.min(root.horizontalPanelMaxHeight, Math.round(viewportHeight * 0.55))
+        return Math.max(root.audioPanelMinExpandedHeight, Math.min(preferred, available))
+    }
+    readonly property int audioPanelMaxHeight: root.audioPanelMaxAllowedHeight()
     property bool audioPanelCollapsed: false
     property int audioPanelExpandedHeight: root.audioPanelDefaultHeight
     property int audioPanelHeightDragStart: root.audioPanelDefaultHeight
 
+    Connections {
+        target: Window.window
+        function onHeightChanged() {
+            Qt.callLater(root.clampAudioPanelHeight)
+        }
+    }
+
+    function syncAudioPanelLimits() {
+        const maxHeight = root.audioPanelMaxAllowedHeight()
+        if (audioPanel.maximumHeight !== maxHeight) {
+            audioPanel.maximumHeight = maxHeight
+        }
+        if (audioPanel.minimumHeight !== root.audioPanelCollapsedHeight) {
+            audioPanel.minimumHeight = root.audioPanelCollapsedHeight
+        }
+    }
+
+    function clampAudioPanelHeight() {
+        const clamped = Math.max(root.audioPanelMinExpandedHeight,
+                                 Math.min(root.audioPanelMaxAllowedHeight(), root.audioPanelExpandedHeight))
+        if (clamped !== root.audioPanelExpandedHeight) {
+            root.audioPanelExpandedHeight = clamped
+            root.applyAudioPanelHeight()
+        }
+    }
+
     function applyAudioPanelHeight() {
+        root.syncAudioPanelLimits()
         const targetHeight = root.audioPanelCollapsed ? root.audioPanelCollapsedHeight : root.audioPanelExpandedHeight
         audioPanel.resize(audioPanel.width, targetHeight)
     }
@@ -619,7 +662,11 @@ DockPage {
             objectName: root.pageModel.audioPanelName()
             title: qsTrc("appshell", "伴奏")
 
-            height: root.audioPanelExpandedHeight
+            //! NOTE Keep this a plain initial height: binding it to the live
+            //! expanded height made DockBase::resize() see the new value on the
+            //! item before laying out and bail out as a no-op, so dragging the
+            //! height grip did nothing on device.
+            height: root.audioPanelDefaultHeight
             //! NOTE: keep the constraints fixed while folding/unfolding; only the
             //! requested height changes. Toggling the minimum/maximum at the same
             //! time as resize raced the dock layout and occasionally left the
@@ -669,8 +716,9 @@ DockPage {
                         return
                     }
 
+                    const maxHeight = root.audioPanelMaxAllowedHeight()
                     const targetHeight = Math.round(Math.max(root.audioPanelMinExpandedHeight,
-                                                             Math.min(root.audioPanelMaxHeight,
+                                                             Math.min(maxHeight,
                                                                       root.audioPanelHeightDragStart + deltaY)))
                     if (targetHeight === root.audioPanelExpandedHeight) {
                         return

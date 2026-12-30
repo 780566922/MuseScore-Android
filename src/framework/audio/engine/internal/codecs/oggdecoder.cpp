@@ -41,6 +41,8 @@ using namespace muse::audio::codec;
 
 bool OggDecoder::decodeMemory(const ByteArray& data, AudioData& out)
 {
+    out = AudioData();
+
     if (data.size() > static_cast<size_t>(INT_MAX)) {
         return false;
     }
@@ -80,7 +82,12 @@ bool OggDecoder::decodeMemory(const ByteArray& data, AudioData& out)
         out.samples.insert(out.samples.end(), block.data(), block.data() + readSamples);
     }
 
+    const int decodeError = stb_vorbis_get_error(decoder);
     stb_vorbis_close(decoder);
+
+    if (decodeError != VORBIS__no_error) {
+        return false;
+    }
 
     return out.isValid();
 }

@@ -79,6 +79,11 @@ AndroidUpdater::AndroidUpdater(QObject* parent)
         }
     });
 
+    m_retryTimer = new QTimer(this);
+    m_retryTimer->setSingleShot(true);
+    m_retryTimer->setInterval(400);
+    connect(m_retryTimer, &QTimer::timeout, this, &AndroidUpdater::startDownloadAttempt);
+
     m_mirrors = QStringList {
         QStringLiteral("https://gh-proxy.com/"),
         QStringLiteral("https://gh-proxy.org/"),
@@ -132,11 +137,11 @@ QString AndroidUpdater::statusText() const
     } else if (m_state == "installing") {
         return tr("下载完成，请在系统安装界面完成安装");
     } else if (m_state == "failed") {
-        return tr("检查更新失败：%1").arg(m_errorMessage);
+        return m_errorMessage.isEmpty() ? tr("检查更新失败") : tr("检查更新失败：%1").arg(m_errorMessage);
     } else if (m_state == "download_failed") {
-        return tr("下载失败：%1").arg(m_errorMessage);
+        return m_errorMessage.isEmpty() ? tr("下载失败") : tr("下载失败：%1").arg(m_errorMessage);
     } else if (m_state == "install_failed") {
-        return tr("无法启动系统安装程序：%1").arg(m_errorMessage);
+        return m_errorMessage.isEmpty() ? tr("无法启动系统安装程序") : tr("无法启动系统安装程序：%1").arg(m_errorMessage);
     }
     return m_state;
 }
@@ -166,6 +171,9 @@ void AndroidUpdater::cancelDownload()
 {
     if (m_downloadTimeout) {
         m_downloadTimeout->stop();
+    }
+    if (m_retryTimer) {
+        m_retryTimer->stop();
     }
     if (m_downloadReply) {
         QNetworkReply* r = m_downloadReply;
@@ -446,6 +454,7 @@ void AndroidUpdater::retryDownload()
 void AndroidUpdater::startDownload()
 {
     cancelDownload();
+    m_retryTimer->stop();
     m_downloadPath = downloadFilePath();
     clearDownloadFile();
     m_mirrorIndex = 0;
@@ -554,11 +563,15 @@ void AndroidUpdater::onDownloadFinished()
     m_downloadTimeout->stop();
 
     // Drain anything left in the reply buffer.
+    bool writeFailed = false;
     if (m_downloadFile && reply->isOpen()) {
         const QByteArray rest = reply->readAll();
         if (!rest.isEmpty()) {
-            m_downloadFile->write(rest);
-            m_downloadReceived += rest.size();
+            if (m_downloadFile->write(rest) != rest.size()) {
+                writeFailed = true;
+            } else {
+                m_downloadReceived += rest.size();
+            }
         }
     }
 
@@ -573,12 +586,17 @@ void AndroidUpdater::onDownloadFinished()
     }
 
     if (m_downloadFile) {
-        m_downloadFile->flush();
+        const bool flushed = writeFailed ? false : m_downloadFile->flush();
         const qint64 written = m_downloadFile->size();
+        const bool hadError = m_downloadFile->error() != QFileDevice::NoError;
         m_downloadFile->close();
         delete m_downloadFile;
         m_downloadFile = nullptr;
-        if (m_downloadTotal > 0 && written != m_downloadTotal) {
+        if (!flushed || hadError) {
+            failDownloadAttempt(tr("写入更新文件失败"));
+            return;
+        }
+        if (written <= 0 || (m_downloadTotal > 0 && written != m_downloadTotal)) {
             failDownloadAttempt(tr("下载文件大小不完整"));
             return;
         }
@@ -602,6 +620,21 @@ void AndroidUpdater::onDownloadFinished()
         const QString actual = QString::fromLatin1(hash.result().toHex());
         if (actual.compare(expected, Qt::CaseInsensitive) != 0) {
             failDownloadAttempt(tr("下载文件校验失败"));
+            return;
+        }
+    }
+
+    {
+        QFile f(m_downloadPath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            failDownloadAttempt(tr("无法校验下载文件"));
+            return;
+        }
+        const QByteArray header = f.read(4);
+        if (header.size() != 4
+            || header.at(0) != 'P' || header.at(1) != 'K'
+            || header.at(2) != '\x03' || header.at(3) != '\x04') {
+            failDownloadAttempt(tr("下载的文件不是有效的安装包"));
             return;
         }
     }
@@ -631,7 +664,7 @@ void AndroidUpdater::failDownloadAttempt(const QString& error)
     m_mirrorIndex++;
     if (m_mirrorIndex < m_mirrors.size()) {
         setState("downloading");
-        QTimer::singleShot(400, this, &AndroidUpdater::startDownloadAttempt);
+        m_retryTimer->start();
         return;
     }
     setState("download_failed", error);
@@ -640,6 +673,11 @@ void AndroidUpdater::failDownloadAttempt(const QString& error)
 bool AndroidUpdater::installApk(const QString& filePath)
 {
 #ifdef Q_OS_ANDROID
+    const QFileInfo apkInfo(filePath);
+    if (filePath.isEmpty() || !apkInfo.exists() || !apkInfo.isFile() || !apkInfo.isReadable() || apkInfo.size() <= 0) {
+        LOGE() << "APK file is missing or unreadable:" << filePath;
+        return false;
+    }
     QJniEnvironment env;
     QJniObject context = QNativeInterface::QAndroidApplication::context();
     if (!context.isValid()) {

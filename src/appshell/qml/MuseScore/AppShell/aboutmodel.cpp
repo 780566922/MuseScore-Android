@@ -74,8 +74,11 @@ void AboutModel::onAboutOpened()
 {
     AndroidUpdater* updater = AndroidUpdater::instance();
     const QString state = updater->state();
-    if (state != QStringLiteral("checking") && state != QStringLiteral("downloading")
-        && state != QStringLiteral("installing")) {
+    // Only refresh a clean state. Do not throw away an available release, an
+    // already downloaded package, or a download/install error the user is
+    // currently looking at just because the dialog was reopened.
+    if (state == QStringLiteral("idle") || state == QStringLiteral("latest")
+        || state == QStringLiteral("failed")) {
         updater->checkForUpdate();
     }
 }

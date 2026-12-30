@@ -451,6 +451,24 @@ bool DockBase::isOpen() const
     return m_dockWidget->isOpen();
 }
 
+bool DockBase::isCurrentTab() const
+{
+    IF_ASSERT_FAILED(m_dockWidget) {
+        return false;
+    }
+
+    return m_dockWidget->isCurrentTab();
+}
+
+void DockBase::setAsCurrentTab()
+{
+    IF_ASSERT_FAILED(m_dockWidget) {
+        return;
+    }
+
+    m_dockWidget->setAsCurrentTab();
+}
+
 void DockBase::open()
 {
     TRACEFUNC;

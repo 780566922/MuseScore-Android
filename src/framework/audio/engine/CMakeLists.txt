@@ -213,6 +213,8 @@ if (MUSE_MODULE_AUDIO_EXPORT)
 
         # Encoders
         internal/export/abstractaudioencoder.h
+        internal/export/audioclipcompressor.cpp
+        internal/export/audioclipcompressor.h
         internal/export/mp3encoder.cpp
         internal/export/mp3encoder.h
         internal/export/oggencoder.cpp

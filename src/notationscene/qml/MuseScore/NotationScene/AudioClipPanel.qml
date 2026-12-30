@@ -129,7 +129,7 @@ Item {
     Rectangle {
         id: heightGrip
 
-        z: 25
+        z: 9
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: 3
@@ -153,35 +153,46 @@ Item {
             color: ui.theme.fontPrimaryColor
         }
 
-        MouseArea {
-            id: heightGripMouse
+        //! NOTE The waveform track fills the whole panel and accepts raw touch
+        //! events, so a plain MouseArea on this grip never sees a finger on
+        //! Android. A MultiPointTouchArea is a touch item itself and sits above
+        //! the track, so the grip works with fingers and with a mouse.
+        MultiPointTouchArea {
+            id: heightGripTouch
 
             anchors.fill: parent
-            acceptedButtons: Qt.LeftButton
-            preventStealing: true
-            cursorShape: Qt.SizeVerCursor
+            mouseEnabled: true
 
             property real pressSceneY: 0
 
-            onPressed: function(mouse) {
-                pressSceneY = mapToItem(null, mouse.x, mouse.y).y
+            //! NOTE Use scene coordinates: the panel grows while the grip is
+            //! dragged, so even the grip's own y moves and a local delta would
+            //! under-report the finger travel (the panel grew at half speed).
+            function sceneYOf(touchPoint) {
+                return heightGripTouch.mapToItem(null, touchPoint.x, touchPoint.y).y
+            }
+
+            onPressed: function(touchPoints) {
+                if (touchPoints.length < 1) {
+                    return
+                }
+                pressSceneY = sceneYOf(touchPoints[0])
                 heightGrip.opacity = 1.0
                 root.heightResizeStarted()
             }
 
-            onPositionChanged: function(mouse) {
-                if (!pressed) {
+            onUpdated: function(touchPoints) {
+                if (touchPoints.length < 1) {
                     return
                 }
-                const sceneY = mapToItem(null, mouse.x, mouse.y).y
-                root.heightResizeRequested(pressSceneY - sceneY)
+                root.heightResizeRequested(pressSceneY - sceneYOf(touchPoints[0]))
             }
 
-            onReleased: {
+            onReleased: function(touchPoints) {
                 heightGrip.opacity = 0.88
             }
 
-            onCanceled: {
+            onCanceled: function(touchPoints) {
                 heightGrip.opacity = 0.88
             }
         }

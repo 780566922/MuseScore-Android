@@ -165,8 +165,11 @@ bool readAudioSpecificConfig(const uint8_t* data, size_t size, std::vector<uint8
         return false;
     }
 
-    const uint8_t* esEnd = std::min(end, pos + length);
-    if (pos + 3 > esEnd) {
+    if (length > size_t(end - pos)) {
+        return false;
+    }
+    const uint8_t* esEnd = pos + length;
+    if (size_t(esEnd - pos) < 3) {
         return false;
     }
 
@@ -180,8 +183,11 @@ bool readAudioSpecificConfig(const uint8_t* data, size_t size, std::vector<uint8
         return false;
     }
 
-    const uint8_t* configEnd = std::min(esEnd, pos + length);
-    if (pos + 13 > configEnd) {
+    if (length > size_t(esEnd - pos)) {
+        return false;
+    }
+    const uint8_t* configEnd = pos + length;
+    if (size_t(configEnd - pos) < 13) {
         return false;
     }
 
@@ -201,7 +207,7 @@ bool readAudioSpecificConfig(const uint8_t* data, size_t size, std::vector<uint8
         return false;
     }
 
-    if (length == 0 || pos + length > configEnd) {
+    if (length == 0 || length > size_t(configEnd - pos)) {
         return false;
     }
 
@@ -254,12 +260,17 @@ bool readSampleEntry(const Box& entry, Mp4AudioTrack& track)
 //! A non-zero size says every sample is that long, and that no table follows.
 bool readSampleSizes(const Box& box, std::vector<uint32_t>& sizes)
 {
+    constexpr uint32_t MAX_SAMPLE_COUNT = 8U * 1024U * 1024U;
+
     if (box.size < 12) {
         return false;
     }
 
     const uint32_t uniformSize = readU32(box.data + 4);
     const uint32_t count = readU32(box.data + 8);
+    if (count > MAX_SAMPLE_COUNT) {
+        return false;
+    }
 
     if (uniformSize != 0) {
         sizes.assign(count, uniformSize);
@@ -361,6 +372,9 @@ bool buildSamples(const std::vector<ChunkRun>& runs, const std::vector<uint64_t>
     for (size_t chunk = 0; chunk < chunkOffsets.size(); ++chunk) {
         uint32_t samplesPerChunk = 0;
         for (const ChunkRun& run : runs) {
+            if (run.firstChunk == 0) {
+                return false;
+            }
             //! NOTE A run covers the chunks from the one it names up to the one
             //! the next run names, which is why the last match wins.
             if (run.firstChunk > chunk + 1) {
@@ -385,6 +399,10 @@ bool buildSamples(const std::vector<ChunkRun>& runs, const std::vector<uint64_t>
             samples.push_back(sample);
             offset += sizes[index];
         }
+    }
+
+    if (index != sizes.size()) {
+        return false;
     }
 
     return !samples.empty();
@@ -469,9 +487,12 @@ void readAppleGaplessTag(const uint8_t* begin, const uint8_t* end, uint32_t medi
         Box value;
         forEachBox(item.data, item.end(), [&](const Box& child) {
             if (child.type == boxType("name")) {
-                const uint8_t* name = child.data + 4;
-                const size_t nameSize = child.size > 4 ? child.size - 4 : 0;
-                isGapless = nameSize >= 8 && std::memcmp(name, "iTunSMPB", 8) == 0;
+                isGapless = false;
+                if (child.size > 4) {
+                    const uint8_t* name = child.data + 4;
+                    const size_t nameSize = child.size - 4;
+                    isGapless = nameSize >= 8 && std::memcmp(name, "iTunSMPB", 8) == 0;
+                }
             } else if (child.type == boxType("data")) {
                 value = child;
             }
@@ -501,7 +522,8 @@ void readAppleGaplessTag(const uint8_t* begin, const uint8_t* end, uint32_t medi
 }
 
 //! Reads one track; returns true only for a sound track holding AAC.
-bool readTrack(const Box& trak, const Box& moov, uint32_t movieTimescale, Mp4AudioTrack& track)
+bool readTrack(const Box& trak, const Box& moov, uint32_t movieTimescale,
+               size_t fileSize, Mp4AudioTrack& track)
 {
     const uint8_t* begin = trak.data;
     const uint8_t* end = trak.end();
@@ -548,6 +570,9 @@ bool readTrack(const Box& trak, const Box& moov, uint32_t movieTimescale, Mp4Aud
     Box entry;
     bool hasEntry = false;
     forEachBox(stsd.data + 8, stsd.end(), [&](const Box& box) {
+        if (box.type != boxType("mp4a")) {
+            return true;
+        }
         entry = box;
         hasEntry = true;
         return false;
@@ -555,7 +580,7 @@ bool readTrack(const Box& trak, const Box& moov, uint32_t movieTimescale, Mp4Aud
 
     //! NOTE Anything but `mp4a` - ALAC, an encrypted track, a video codec - is
     //! not something this reader knows how to feed a decoder.
-    if (!hasEntry || entry.type != boxType("mp4a")) {
+    if (!hasEntry) {
         return false;
     }
 
@@ -584,6 +609,12 @@ bool readTrack(const Box& trak, const Box& moov, uint32_t movieTimescale, Mp4Aud
 
     if (!buildSamples(runs, chunkOffsets, sizes, samples)) {
         return false;
+    }
+
+    for (const Mp4Sample& sample : samples) {
+        if (sample.offset > fileSize || sample.size > fileSize - sample.offset) {
+            return false;
+        }
     }
 
     track.samples = std::move(samples);
@@ -651,7 +682,7 @@ bool Mp4Reader::read(const ByteArray& data, Mp4AudioTrack& track)
             return true;
         }
 
-        if (readTrack(box, moov, movieTimescale, track)) {
+        if (readTrack(box, moov, movieTimescale, data.size(), track)) {
             found = true;
             return false;
         }

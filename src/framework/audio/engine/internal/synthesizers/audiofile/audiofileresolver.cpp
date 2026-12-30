@@ -42,25 +42,36 @@ void AudioFileResolver::setClipData(const audio::AudioResourceId& id, const std:
     clip.data = data;
     clip.params = params;
 
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_clips.insert_or_assign(id, clip);
 }
 
 void AudioFileResolver::clearClipData(const audio::AudioResourceId& id)
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_clips.erase(id);
 }
 
 ISynthesizerPtr AudioFileResolver::resolveSynth(const audio::TrackId trackId, const audio::AudioInputParams& params,
                                                 const OutputSpec& spec) const
 {
-    auto search = m_clips.find(params.resourceMeta.id);
-    if (search == m_clips.end()) {
-        LOGE() << "no audio data registered for resource: " << params.resourceMeta.id
+    Clip clip;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto search = m_clips.find(params.resourceMeta.id);
+        if (search == m_clips.end()) {
+            LOGE() << "no audio data registered for resource: " << params.resourceMeta.id
+                   << ", trackId: " << trackId;
+            return nullptr;
+        }
+        clip = search->second;
+    }
+
+    if (!clip.data || !clip.data->isValid()) {
+        LOGE() << "invalid audio data registered for resource: " << params.resourceMeta.id
                << ", trackId: " << trackId;
         return nullptr;
     }
-
-    const Clip& clip = search->second;
 
     std::shared_ptr<AudioFileSource> source = std::make_shared<AudioFileSource>(params, m_iocCtx);
     source->setAudioData(clip.data);
@@ -94,5 +105,6 @@ void AudioFileResolver::refresh()
 
 void AudioFileResolver::clearSources()
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_clips.clear();
 }

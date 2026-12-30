@@ -604,6 +604,13 @@ MixerChannelItem* MixerPanelModel::buildAudioFileChannelItem(const TrackId track
         playback()->setOutputParams(m_currentTrackSequenceId, trackId, params);
     });
 
+    // The accompaniment channel has its own track in the sequence, so its
+    // mute/solo state is not part of the score's solo/mute bookkeeping. Push
+    // the updated output params (which carry muted/solo) directly instead.
+    connect(item, &MixerChannelItem::soloMuteStateChanged, this, [this, item, trackId]() {
+        playback()->setOutputParams(m_currentTrackSequenceId, trackId, item->outputParams());
+    });
+
     return item;
 }
 

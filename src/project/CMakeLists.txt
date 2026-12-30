@@ -51,6 +51,8 @@ target_sources(project PRIVATE
     types/converttypes.h
 
     internal/iprojectmigrator.h
+    internal/gpbackingtrack.cpp
+    internal/gpbackingtrack.h
     internal/notationproject.cpp
     internal/notationproject.h
     internal/projectcreator.cpp

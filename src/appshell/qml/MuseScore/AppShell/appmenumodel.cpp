@@ -335,6 +335,7 @@ MenuItem* AppMenuModel::makeViewMenu()
 #endif
         makeMenuItem("toggle-timeline"),
         makeMenuItem("toggle-mixer"),
+        makeMenuItem("toggle-audio-panel"),
         makeMenuItem("toggle-piano-keyboard"),
         makeMenuItem("toggle-percussion-panel"),
         makeMenuItem("playback-setup"),

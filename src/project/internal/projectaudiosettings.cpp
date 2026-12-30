@@ -24,11 +24,13 @@
 #include <map>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <cmath>
 #include <QJsonObject>
 
 #include "types/bytearray.h"
 
 #include "audio/common/audioutils.h"
+#include "audio/engine/internal/export/audioclipcompressor.h"
 
 using namespace mu::project;
 using namespace muse;
@@ -268,6 +270,12 @@ void ProjectAudioSettings::setAudioClip(const AudioClipInfo& clip)
         return;
     }
 
+    if (m_audioClip.fileName != clip.fileName) {
+        m_packedClipReady = false;
+        m_packedClipData.clear();
+        m_packedClipFileName.clear();
+    }
+
     m_audioClip = clip;
     m_audioClipChanged.notify();
     m_settingsChanged.notify();
@@ -284,6 +292,9 @@ void ProjectAudioSettings::setAudioClipData(const muse::ByteArray& data)
         return;
     }
 
+    m_packedClipReady = false;
+    m_packedClipData.clear();
+    m_packedClipFileName.clear();
     m_audioClipData = data;
     m_audioClipChanged.notify();
     m_settingsChanged.notify();
@@ -299,6 +310,9 @@ void ProjectAudioSettings::setAudioClipAndData(const AudioClipInfo& clip, const 
 
     m_audioClip = clip;
     m_audioClipData = data;
+    m_packedClipReady = false;
+    m_packedClipData.clear();
+    m_packedClipFileName.clear();
     m_audioClipChanged.notify();
     m_settingsChanged.notify();
 }
@@ -340,6 +354,15 @@ Ret ProjectAudioSettings::read(const engraving::MscReader& reader)
 
     QJsonObject rootObj = QJsonDocument::fromJson(json.toQByteArrayNoCopy()).object();
 
+    m_auxOutputParams.clear();
+    m_auxSoloMuteStatesMap.clear();
+    m_trackInputParamsMap.clear();
+    m_trackOutputParamsMap.clear();
+    m_audioClipData.clear();
+    m_packedClipReady = false;
+    m_packedClipData.clear();
+    m_packedClipFileName.clear();
+
     QJsonObject masterObj = rootObj.value("master").toObject();
     m_masterOutputParams = outputParamsFromJson(masterObj);
 
@@ -376,6 +399,11 @@ Ret ProjectAudioSettings::read(const engraving::MscReader& reader)
     QJsonObject audioClipObj = rootObj.value("audioClip").toObject();
     m_audioClip = audioClipFromJson(audioClipObj);
     m_audioClipOutputParams = outputParamsFromJson(rootObj.value("audioClipOut").toObject());
+    {
+        const QJsonObject clipOut = rootObj.value("audioClipOut").toObject();
+        m_audioClipOutputParams.muted = clipOut.value("muted").toBool(false);
+        m_audioClipOutputParams.solo = clipOut.value("solo").toBool(false);
+    }
 
     if (m_audioClip.isValid()) {
         m_audioClipData = reader.readAudioFile(m_audioClip.fileName);
@@ -383,6 +411,7 @@ Ret ProjectAudioSettings::read(const engraving::MscReader& reader)
         if (m_audioClipData.empty()) {
             //! NOTE The file is missing from the package, so there is nothing to play
             m_audioClip = AudioClipInfo();
+            m_audioClipData.clear();
         }
     }
 
@@ -417,15 +446,46 @@ Ret ProjectAudioSettings::write(engraving::MscWriter& writer, notation::INotatio
     rootObj["activeSoundProfile"] = m_activeSoundProfileName.toQString();
 
     if (m_audioClip.isValid()) {
-        rootObj["audioClip"] = audioClipToJson(m_audioClip);
-        writer.addAudioFile(m_audioClip.fileName, m_audioClipData);
-        rootObj["audioClipOut"] = outputParamsToJson(m_audioClipOutputParams);
+        if (!m_packedClipReady) {
+            preparePackedClip();
+        }
+
+        AudioClipInfo packedClip = m_audioClip;
+        packedClip.fileName = m_packedClipFileName;
+        rootObj["audioClip"] = audioClipToJson(packedClip);
+        writer.addAudioFile(packedClip.fileName, m_packedClipData);
+        QJsonObject clipOut = outputParamsToJson(m_audioClipOutputParams);
+        clipOut.insert("muted", m_audioClipOutputParams.muted);
+        clipOut.insert("solo", m_audioClipOutputParams.solo);
+        rootObj["audioClipOut"] = clipOut;
     }
 
     QByteArray json = QJsonDocument(rootObj).toJson();
     writer.writeAudioSettingsJsonFile(ByteArray::fromQByteArrayNoCopy(json));
 
     return make_ret(Ret::Code::Ok);
+}
+
+void ProjectAudioSettings::preparePackedClip()
+{
+    m_packedClipReady = true;
+    m_packedClipData = m_audioClipData;
+    m_packedClipFileName = m_audioClip.fileName;
+
+    muse::ByteArray packed;
+    if (muse::audio::encode::AudioClipCompressor::compressToLimit(m_audioClipData, packed)
+        && !packed.empty()) {
+        m_packedClipData = std::move(packed);
+
+        std::string name = m_audioClip.fileName.toStdString();
+        const size_t slash = name.find_last_of("/\\");
+        const size_t dot = name.find_last_of('.');
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
+            name.erase(dot);
+        }
+        name += ".aac";
+        m_packedClipFileName = muse::String::fromUtf8(name);
+    }
 }
 
 void ProjectAudioSettings::makeDefault()
@@ -638,8 +698,18 @@ AudioClipInfo ProjectAudioSettings::audioClipFromJson(const QJsonObject& object)
 
     result.fileName = String::fromQString(object.value("fileName").toString());
     result.startTick = object.value("startTick").toInt();
-    result.inOffset = object.value("inOffset").toDouble();
-    result.outOffset = object.value("outOffset").toDouble(-1.0);
+
+    const double inOffset = object.value("inOffset").toDouble(0.0);
+    const double outOffset = object.value("outOffset").toDouble(-1.0);
+    result.inOffset = std::isfinite(inOffset) && inOffset > 0.0 ? inOffset : 0.0;
+    if (!std::isfinite(outOffset) || outOffset < 0.0) {
+        result.outOffset = -1.0;
+    } else if (outOffset <= result.inOffset) {
+        // A trim range that ends before it starts would silence the clip.
+        result.outOffset = -1.0;
+    } else {
+        result.outOffset = outOffset;
+    }
 
     return result;
 }

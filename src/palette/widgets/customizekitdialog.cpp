@@ -686,7 +686,9 @@ void CustomizeKitDialog::save()
         interactive()->error(muse::trc("palette", "Write drumset"), s.toStdString());
         return;
     }
-    QFile::remove(fname.toQString());
+    if (interactive()->isAndroidSafStagedPath(fname)) {
+        QFile::remove(fname.toQString());
+    }
 #endif
 }
 

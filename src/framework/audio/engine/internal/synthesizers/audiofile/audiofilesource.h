@@ -72,9 +72,9 @@ private:
     secs_t m_timelineStart = 0.0;
     secs_t m_inSec = 0.0;
     secs_t m_outSec = -1.0;
-    secs_t m_positionSec = 0.0;
+    std::atomic<double> m_positionSec { 0.0 };
 
-    bool m_active = false;
+    std::atomic<bool> m_active { false };
     mpe::PlaybackData m_playbackData;
     async::Channel<unsigned int> m_channelsCountChanged;
 };

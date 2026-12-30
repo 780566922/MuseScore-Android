@@ -109,6 +109,13 @@ void AudioClipTrackView::componentComplete()
                 //! above, or this track - is taken as it comes.
                 if (!m_playbackCursorTimer.isActive()) {
                     syncPlaybackTick();
+                    //! NOTE A rewind or another seek while stopped changes the
+                    //! tick without the timer running, so the line has to be
+                    //! repainted and, if it left the view, scrolled back into
+                    //! sight right away rather than waiting for a play.
+                    m_followPlayback = true;
+                    ensurePlaybackTickVisible(m_playbackTick);
+                    update();
                 }
             }, Asyncable::Mode::SetReplace);
 
@@ -135,6 +142,12 @@ void AudioClipTrackView::rebuild()
     m_beatTicks.clear();
     m_dragMode = DragMode::None;
     m_dragDeltaTicks = 0;
+    m_longPressTimer.stop();
+    m_pointerPressed = false;
+    m_touchDown = false;
+    m_touchPinch = false;
+    m_touchSuppressed = false;
+    m_pinchPrevDistance = 0.0;
 
     if (waveProvider()) {
         m_wave = waveProvider()->clipWave(CLIP_WAVE_BUCKETS);
@@ -171,9 +184,10 @@ void AudioClipTrackView::rebuild()
         }
     }
 
+    // The end of the score is drawn as a bar line too, but it is a boundary,
+    // not another bar, so it gets no bar number.
     if (!m_barTicks.empty()) {
         m_barTicks.push_back(m_scoreEndTick);
-        m_barNumbers.push_back(m_barNumbers.back() + 1);
     }
 
     const int clipStart = m_wave.isValid() ? m_wave.startTick : 0;
@@ -512,19 +526,10 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
     painter->setRenderHint(QPainter::Antialiasing, false);
     painter->fillRect(QRectF(0.0, 0.0, width(), height()), m_backgroundColor);
 
-    if (m_barTicks.empty() && !m_wave.isValid()) {
-        return;
-    }
-
     if (!m_wave.isValid()) {
-        //! NOTE The beats are drawn as a dashed grid over the whole height of
-        //! the track, and the measures plainly over that. When there is a wave
-        //! the same grid is drawn on top of it, so each beat stays readable
-        //! even where the wave is at its loudest.
-        paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, 0.0, Qt::CustomDashLine);
-        paintMarks(painter, m_barTicks, m_barLineColor, 2.0, 0.0);
-        paintBarNumbers(painter);
-        paintViewOverview(painter);
+        //! NOTE With no clip loaded the panel only shows its empty-state
+        //! message; drawing the score's beat grid here made it look as if a
+        //! clip existed, so leave the background clean.
         return;
     }
 
@@ -636,7 +641,8 @@ void AudioClipTrackView::paintBarNumbers(QPainter* painter) const
 
     double lastX = -1e9;
 
-    for (size_t index = firstIndex; index < m_barTicks.size(); ++index) {
+    const size_t numberCount = std::min(m_barTicks.size(), m_barNumbers.size());
+    for (size_t index = firstIndex; index < numberCount; ++index) {
         const double x = xForTick(double(m_barTicks[index]));
 
         if (x > double(width())) {
@@ -851,7 +857,9 @@ void AudioClipTrackView::mousePressEvent(QMouseEvent* event)
 
     if (m_wave.isValid() && event->modifiers().testFlag(Qt::AltModifier)) {
         beginMoveClip(m_pressX);
-    } else if (m_wave.isValid()) {
+    } else if (m_wave.isValid() && m_touchDown) {
+        // Long-press-to-move belongs to the touch screen only; a mouse resting
+        // on the track should not pick the clip up by itself.
         m_longPressTimer.start();
     }
 
@@ -1296,12 +1304,15 @@ void AudioClipTrackView::seekToTick(int tick)
 {
     //! NOTE Repeats mean the raw tick drawn here is not the tick the score is
     //! played at, so the playback controller is asked to make the conversion and
-    //! move the player to it.
+    //! move the player to it. Clamp to the score so a tap in the over-scroll
+    //! area (clip dragged past either end) lands on the nearest real position.
+    tick = qBound(0, tick, std::max(0, m_scoreEndTick));
     if (playbackController()) {
         playbackController()->seekRawTick(tick);
 
         m_playbackTick = tick;
         m_followPlayback = true;
+        ensurePlaybackTickVisible(tick);
         update();
     }
 }

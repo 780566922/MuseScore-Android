@@ -77,23 +77,23 @@ const mpe::PlaybackData& AudioFileSource::playbackData() const
 
 bool AudioFileSource::isActive() const
 {
-    return m_active;
+    return m_active.load(std::memory_order_acquire);
 }
 
 void AudioFileSource::setIsActive(bool active)
 {
-    m_active = active;
+    m_active.store(active, std::memory_order_release);
 }
 
 msecs_t AudioFileSource::playbackPosition() const
 {
     //! NOTE: msecs_t is expressed in microseconds throughout the engine.
-    return static_cast<msecs_t>(m_positionSec * 1000000.0);
+    return static_cast<msecs_t>(m_positionSec.load(std::memory_order_acquire) * 1000000.0);
 }
 
 void AudioFileSource::setPlaybackPosition(const msecs_t newPosition)
 {
-    m_positionSec = static_cast<secs_t>(newPosition) / 1000000.0;
+    m_positionSec.store(static_cast<secs_t>(newPosition) / 1000000.0, std::memory_order_release);
 }
 
 unsigned int AudioFileSource::audioChannelsCount() const
@@ -139,10 +139,12 @@ samples_t AudioFileSource::process(float* buffer, samples_t samplesPerChannel)
     //! engine to stop - what keeps it sounding is its position on the timeline -
     //! so the silence has to be produced here. Without this the clip plays on
     //! over a score that has stood still.
-    if (!m_active) {
+    if (!m_active.load(std::memory_order_acquire)) {
         std::fill(buffer, buffer + samplesPerChannel * outChannels, 0.f);
         return samplesPerChannel;
     }
+
+    const double positionSec = m_positionSec.load(std::memory_order_acquire);
 
     const double startFrame = m_inSec * rate;
     double endFrame = frames;
@@ -150,7 +152,7 @@ samples_t AudioFileSource::process(float* buffer, samples_t samplesPerChannel)
         endFrame = std::min(frames, static_cast<double>(m_outSec) * rate);
     }
 
-    const secs_t clipTime = m_positionSec - m_timelineStart + m_inSec;
+    const secs_t clipTime = positionSec - m_timelineStart + m_inSec;
 
     for (samples_t i = 0; i < samplesPerChannel; ++i) {
         const double frame = (clipTime + static_cast<double>(i) / static_cast<double>(m_outputSpec.sampleRate)) * rate;
@@ -165,7 +167,8 @@ samples_t AudioFileSource::process(float* buffer, samples_t samplesPerChannel)
         readFrame(frame, out, outChannels);
     }
 
-    m_positionSec += static_cast<double>(samplesPerChannel) / static_cast<double>(m_outputSpec.sampleRate);
+    m_positionSec.store(positionSec + static_cast<double>(samplesPerChannel) / static_cast<double>(m_outputSpec.sampleRate),
+                        std::memory_order_release);
 
     return samplesPerChannel;
 }
@@ -180,6 +183,22 @@ void AudioFileSource::readFrame(double frame, float* out, audioch_t outChannels)
     const float frac = static_cast<float>(frame - floorFrame);
 
     const size_t f1 = std::min(f0 + 1, frames - 1);
+
+    if (outChannels == 1 && srcChannels > 1) {
+        //! NOTE Down-mix to mono by averaging all source channels; taking only
+        //! the first channel would silently drop half of a stereo clip.
+        auto averageAt = [&](size_t frameIndex) {
+            float sum = 0.f;
+            for (audioch_t ch = 0; ch < srcChannels; ++ch) {
+                sum += m_data->samples[frameIndex * srcChannels + ch];
+            }
+            return sum / static_cast<float>(srcChannels);
+        };
+        const float s0 = averageAt(f0);
+        const float s1 = averageAt(f1);
+        out[0] = s0 + (s1 - s0) * frac;
+        return;
+    }
 
     for (audioch_t ch = 0; ch < outChannels; ++ch) {
         const audioch_t srcChannel = std::min(ch, static_cast<audioch_t>(srcChannels - 1));

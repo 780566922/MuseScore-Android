@@ -1895,7 +1895,9 @@ void NotationActionController::saveStyle()
                                  muse::trc("notation", "An error occurred."));
             return;
         }
-        QFile::remove(path.toQString());
+        if (interactive()->isAndroidSafStagedPath(path)) {
+            QFile::remove(path.toQString());
+        }
 #endif
     }
 }

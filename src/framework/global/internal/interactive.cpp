@@ -42,6 +42,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJniEnvironment>
@@ -265,7 +266,10 @@ static QString androidSafCreateDocument(const QString& displayName, const QStrin
         return QString();
     }
 
-    const QString dir = relativePath.isEmpty() ? QString("Documents/MuseScore") : relativePath;
+    QString dir = relativePath.isEmpty() ? QStringLiteral("Documents/MuseScore/") : relativePath;
+    if (!dir.endsWith('/')) {
+        dir += '/';
+    }
 
     QJniObject values("android/content/ContentValues");
     values.callMethod<void>("put", "(Ljava/lang/String;Ljava/lang/String;)V",
@@ -341,14 +345,21 @@ static bool androidSafCopyToFile(const QString& uriStr, const QString& localPath
 
     constexpr jsize chunkSize = 64 * 1024;
     jbyteArray buf = env->NewByteArray(chunkSize);
-    bool ok = true;
-    while (true) {
-        jint n = in.callMethod<jint>("read", "([B)I", buf);
+    bool ok = buf != nullptr;
+    if (!ok) {
+        androidSafClearException(env);
+    }
+    while (ok) {
+        const jint n = in.callMethod<jint>("read", "([B)I", buf);
         if (env->ExceptionCheck()) {
             ok = false;
             break;
         }
-        if (n <= 0) {
+        if (n < 0) {
+            ok = false;
+            break;
+        }
+        if (n == 0) {
             break;
         }
         QByteArray data;
@@ -359,10 +370,16 @@ static bool androidSafCopyToFile(const QString& uriStr, const QString& localPath
             break;
         }
     }
-    env->DeleteLocalRef(buf);
-    in.callMethod<void>("close");
-    out.close();
+    if (env->ExceptionCheck()) {
+        ok = false;
+    }
     androidSafClearException(env);
+    if (buf) {
+        env->DeleteLocalRef(buf);
+    }
+    in.callMethod<void>("close");
+    androidSafClearException(env);
+    out.close();
     if (!ok) {
         LOGE() << "ANDROID SAF read failed:" << uriStr;
         QFile::remove(localPath);
@@ -387,6 +404,7 @@ static bool androidSafCopyFromLocalFile(const QString& uriStr, const QString& lo
     androidSafClearException(env);
     if (!out.isValid()) {
         LOGE() << "ANDROID SAF openOutputStream failed:" << uriStr;
+        in.close();
         return false;
     }
 
@@ -394,9 +412,16 @@ static bool androidSafCopyFromLocalFile(const QString& uriStr, const QString& lo
     while (!in.atEnd()) {
         QByteArray data = in.read(64 * 1024);
         if (data.isEmpty()) {
+            if (in.error() != QFileDevice::NoError) {
+                ok = false;
+            }
             break;
         }
         jbyteArray buf = env->NewByteArray(data.size());
+        if (!buf) {
+            ok = false;
+            break;
+        }
         env->SetByteArrayRegion(buf, 0, data.size(), reinterpret_cast<const jbyte*>(data.constData()));
         out.callMethod<void>("write", "([B)V", buf);
         env->DeleteLocalRef(buf);
@@ -405,8 +430,20 @@ static bool androidSafCopyFromLocalFile(const QString& uriStr, const QString& lo
             break;
         }
     }
-    out.callMethod<void>("flush");
+    if (env->ExceptionCheck()) {
+        ok = false;
+    }
+    if (ok) {
+        out.callMethod<void>("flush");
+        if (env->ExceptionCheck()) {
+            ok = false;
+        }
+    }
+    androidSafClearException(env);
     out.callMethod<void>("close");
+    if (env->ExceptionCheck()) {
+        ok = false;
+    }
     androidSafClearException(env);
     if (!ok) {
         LOGE() << "ANDROID SAF write failed:" << uriStr;
@@ -437,7 +474,7 @@ static QString androidSanitizeFileName(const QString& name)
 
 //! Resolve a shared-storage filename to a MediaStore item URI owned/readable
 //! by this app (ExternalStorageProvider SAF grants are not given by ColorOS).
-static QString androidSafMediaStoreUriForName(const QString& displayName)
+static QString androidSafMediaStoreUriForName(const QString& displayName, const QString& relativeDir)
 {
     if (displayName.isEmpty()) {
         return QString();
@@ -453,14 +490,23 @@ static QString androidSafMediaStoreUriForName(const QString& displayName)
     }
 
     QJniObject nameArg = QJniObject::fromString(displayName);
-    jobjectArray selectionArgs = env->NewObjectArray(1, env->FindClass("java/lang/String"), nullptr);
+    const bool filterDir = !relativeDir.isEmpty();
+    jobjectArray selectionArgs = env->NewObjectArray(filterDir ? 2 : 1, env->FindClass("java/lang/String"), nullptr);
     env->SetObjectArrayElement(selectionArgs, 0, nameArg.object<jstring>());
+    QJniObject dirArg;
+    if (filterDir) {
+        dirArg = QJniObject::fromString(relativeDir);
+        env->SetObjectArrayElement(selectionArgs, 1, dirArg.object<jstring>());
+    }
 
+    const QJniObject selection = QJniObject::fromString(filterDir
+                                                       ? QStringLiteral("_display_name=? AND relative_path=?")
+                                                       : QStringLiteral("_display_name=?"));
     QJniObject cursor = resolver.callObjectMethod(
         "query",
         "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;",
         collection.object<jobject>(), nullptr,
-        QJniObject::fromString("_display_name=?").object<jstring>(), selectionArgs, nullptr);
+        selection.object<jstring>(), selectionArgs, nullptr);
     env->DeleteLocalRef(selectionArgs);
     androidSafClearException(env);
 
@@ -492,7 +538,17 @@ static QString androidExternalStoragePath(const QString& uriStr)
     if (colon < 0 || decoded.left(colon).compare("primary", Qt::CaseInsensitive) != 0) {
         return QString();
     }
-    return "/storage/emulated/0/" + decoded.mid(colon + 1);
+    const QString root = QStringLiteral("/storage/emulated/0");
+    const QString relative = QDir::cleanPath(decoded.mid(colon + 1));
+    if (relative.isEmpty() || relative == "." || relative.startsWith("../") || relative == ".."
+        || relative.startsWith('/')) {
+        return QString();
+    }
+    const QString full = QDir::cleanPath(root + "/" + relative);
+    if (!full.startsWith(root + "/")) {
+        return QString();
+    }
+    return full;
 }
 
 static QString androidPublicDownloadsPath()
@@ -531,15 +587,19 @@ static void androidRequestAllFilesAccess()
         "android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", // direct toggle on stock Android
         "android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION"      // generic list
     };
+    const QString packageName = context.isValid()
+                                ? context.callObjectMethod("getPackageName", "()Ljava/lang/String;").toString()
+                                : QStringLiteral("org.musescore.studio.android");
     for (const char* action : actions) {
         QJniObject intent("android/content/Intent");
         intent.callObjectMethod("setAction", "(Ljava/lang/String;)Landroid/content/Intent;",
                                 QJniObject::fromString(action).object<jstring>());
-        if (strcmp(action, "android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION") != 0
-            && strcmp(action, "android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION") != 0) {
+        const bool appSpecific = strcmp(action, "android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS") == 0
+                                 || strcmp(action, "android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION") == 0;
+        if (appSpecific) {
             intent.callObjectMethod("setData", "(Landroid/net/Uri;)Landroid/content/Intent;",
                                     QJniObject::callStaticObjectMethod("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;",
-                                                                       QJniObject::fromString("package:org.musescore.studio.android").object<jstring>()).object<jobject>());
+                                                                       QJniObject::fromString("package:" + packageName).object<jstring>()).object<jobject>());
         }
         context.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object<jobject>());
         if (androidSafClearException(env, true)) {
@@ -602,7 +662,14 @@ static QString androidMediaStoreFilePath(const QString& uriStr)
     if (displayName.isEmpty()) {
         return QString();
     }
-    return "/storage/emulated/0/" + relativePath + displayName;
+    QString rel = relativePath;
+    if (rel.startsWith('/')) {
+        rel.remove(0, 1);
+    }
+    if (!rel.isEmpty() && !rel.endsWith('/')) {
+        rel += '/';
+    }
+    return "/storage/emulated/0/" + rel + displayName;
 }
 
 //! Overwrite a shared-storage file directly (all-files access is granted).
@@ -612,14 +679,19 @@ static bool androidWriteLocalFile(const QString& stagingPath, const QString& des
     if (!in.open(QIODevice::ReadOnly)) {
         return false;
     }
-    QFile out(destPath);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    // QSaveFile writes to a sibling temp file and changes the destination in
+    // one atomic step only after the bytes are safely on disk.
+    QSaveFile out(destPath);
+    if (!out.open(QIODevice::WriteOnly)) {
         return false;
     }
     bool ok = true;
     while (!in.atEnd()) {
-        QByteArray data = in.read(64 * 1024);
+        const QByteArray data = in.read(64 * 1024);
         if (data.isEmpty()) {
+            if (in.error() != QFileDevice::NoError) {
+                ok = false;
+            }
             break;
         }
         if (out.write(data) != data.size()) {
@@ -627,9 +699,13 @@ static bool androidWriteLocalFile(const QString& stagingPath, const QString& des
             break;
         }
     }
-    out.close();
     in.close();
-    return ok && !out.error();
+    if (ok) {
+        ok = out.commit();
+    } else {
+        out.cancelWriting();
+    }
+    return ok;
 }
 
 static QString androidMediaStoreFilePath(const QString& uriStr);
@@ -667,9 +743,23 @@ static io::path_t androidStageOpenedUri(const QString& value, const std::vector<
 
     QDir().mkpath(SAF_OPEN_DIR);
     // Keep the original display name: the staged filename becomes the project
-    // name in the UI and leaks into exported file names.
-    const QString path = SAF_OPEN_DIR + "/" + name;
-    QFile::remove(path);
+    // name in the UI and leaks into exported file names. Disambiguate only on
+    // a collision, otherwise opening a second same-named file would overwrite
+    // the copy backing an already open project.
+    QString path = SAF_OPEN_DIR + "/" + name;
+    {
+        const QFileInfo nameInfo(name);
+        const QString stem = nameInfo.completeBaseName();
+        const QString ext = nameInfo.suffix();
+        int dupCounter = 1;
+        while (QFile::exists(path)) {
+            const QString dupName = ext.isEmpty()
+                                    ? QString("%1 (%2)").arg(stem).arg(dupCounter)
+                                    : QString("%1 (%2).%3").arg(stem).arg(dupCounter).arg(ext);
+            path = SAF_OPEN_DIR + "/" + dupName;
+            ++dupCounter;
+        }
+    }
     // ColorOS's SAF picker returns ExternalStorageProvider URIs without granting
     // this app read permission (openInputStream fails). Shared-storage paths are
     // directly readable by the app, so prefer the real file, then fall back to
@@ -678,7 +768,14 @@ static io::path_t androidStageOpenedUri(const QString& value, const std::vector<
     if (!externalPath.isEmpty()) {
         ok = QFileInfo(externalPath).isReadable() && QFile::copy(externalPath, path);
         if (!ok) {
-            const QString mediaUri = androidSafMediaStoreUriForName(QFileInfo(externalPath).fileName());
+            QString relDir;
+            const QString rootPrefix = "/storage/emulated/0/";
+            if (externalPath.startsWith(rootPrefix)) {
+                const QString rel = externalPath.mid(rootPrefix.size());
+                const int slash = rel.lastIndexOf('/');
+                relDir = slash >= 0 ? rel.left(slash + 1) : QString();
+            }
+            const QString mediaUri = androidSafMediaStoreUriForName(QFileInfo(externalPath).fileName(), relDir);
             if (!mediaUri.isEmpty()) {
                 ok = androidSafCopyToFile(mediaUri, path);
             }
@@ -715,6 +812,8 @@ static io::path_t androidStageSaveUri(const QString& value, const io::path_t& de
     const QString suffix = androidSafFirstFilterSuffix(filter);
     if (suggested.isEmpty()) {
         suggested = "Untitled" + (suffix.isEmpty() ? ".mscz" : suffix);
+    } else if (!suffix.isEmpty() && !suggested.endsWith(suffix, Qt::CaseInsensitive)) {
+        suggested += suffix;
     }
 
     QString name = androidSanitizeFileName(androidSafDisplayName(value));
@@ -748,14 +847,29 @@ static io::path_t androidStageSaveUri(const QString& value, const io::path_t& de
             QFileInfo info(directPath);
             if (info.absoluteDir().exists() && QFileInfo(info.absolutePath()).isWritable()) {
                 LOGI() << "ANDROID saving directly to shared storage:" << directPath;
+                if (!target.placeholderUri.isEmpty() && target.placeholderUri != target.uri) {
+                    androidSafDeletePlaceholder(target.placeholderUri);
+                }
                 return io::path_t(directPath);
             }
         }
     }
 
     QDir().mkpath(SAF_STAGING_DIR);
-    const QString path = SAF_STAGING_DIR + "/" + name;
-    QFile::remove(path);
+    QString path = SAF_STAGING_DIR + "/" + name;
+    {
+        const QFileInfo nameInfo(name);
+        const QString stem = nameInfo.completeBaseName();
+        const QString ext = nameInfo.suffix();
+        int dupCounter = 1;
+        while (QFile::exists(path) || s_safSaveTargets.contains(path)) {
+            const QString dupName = ext.isEmpty()
+                                    ? QString("%1 (%2)").arg(stem).arg(dupCounter)
+                                    : QString("%1 (%2).%3").arg(stem).arg(dupCounter).arg(ext);
+            path = SAF_STAGING_DIR + "/" + dupName;
+            ++dupCounter;
+        }
+    }
 
     s_safSaveTargets.insert(path, target);
     return io::path_t(path);
@@ -1023,6 +1137,13 @@ async::Promise<io::path_t> Interactive::selectOpeningFile(const std::string& tit
         }
         io::path_t path = androidStageOpenedUri(rv.val.toQString(), filter);
         LOGI() << "ANDROID staged open:" << path.toQString();
+        if (path.empty()) {
+            Ret ret = muse::make_ret(Ret::Code::UnknownError);
+            QTimer::singleShot(0, [reject, code = ret.code(), text = ret.text()]() {
+                (void)reject(code, text);
+            });
+            return async::Promise<io::path_t>::Result::unchecked();
+        }
         QTimer::singleShot(0, [resolve, path]() {
             (void)resolve(path);
         });
@@ -1141,18 +1262,36 @@ io::path_t Interactive::selectSavingFileSync(const std::string& title, const io:
                                              bool confirmOverwrite)
 {
 #ifdef Q_OS_ANDROID
-    UNUSED(title);
-    UNUSED(filter);
     UNUSED(confirmOverwrite);
     // The ColorOS SAF save picker maps the MuseScore filter to
     // application/octet-stream and appends ".bin" to the filename. Save directly
     // into the public Downloads folder instead.
     const QString downloads = androidPublicDownloadsPath();
-    QString name = QFileInfo(dir.toQString()).fileName();
-    if (name.isEmpty()) {
-        name = QString::fromStdString("Untitled.mscz");
+    QString defaultSuffix = androidSafFirstFilterSuffix(filter);
+    if (defaultSuffix.isEmpty()) {
+        defaultSuffix = QStringLiteral(".mscz");
     }
-    QDir().mkpath(downloads);
+
+    const QString requested = dir.toQString();
+    const QFileInfo requestedInfo(requested);
+    const bool pathIsDirectory = requested.endsWith('/') || requested.endsWith('\\')
+                                 || requestedInfo.isDir() || requestedInfo.suffix().isEmpty();
+    QString name = pathIsDirectory ? QString() : androidSanitizeFileName(requestedInfo.fileName());
+    if (name.isEmpty()) {
+        // Several callers pass a folder (home path, styles folder) rather than a
+        // file name; build a sensible default from the dialog title and filter.
+        QString base = androidSanitizeFileName(QString::fromStdString(title).trimmed());
+        base.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
+        if (base.isEmpty()) {
+            base = QStringLiteral("Untitled");
+        }
+        name = base + defaultSuffix;
+    }
+
+    if (!QDir().mkpath(downloads)) {
+        LOGE() << "ANDROID failed to create public Downloads folder:" << downloads;
+        return io::path_t();
+    }
     QString candidate = downloads + "/" + name;
     const QString suffix = QFileInfo(name).suffix();
     const QString stem = suffix.isEmpty() ? name : name.left(name.size() - suffix.length() - 1);
@@ -1186,6 +1325,11 @@ io::path_t Interactive::selectSavingFileSync(const std::string& title, const io:
 }
 
 #ifdef Q_OS_ANDROID
+bool Interactive::isAndroidSafStagedPath(const io::path_t& path) const
+{
+    return path.toQString().startsWith(SAF_STAGING_DIR + QStringLiteral("/"));
+}
+
 Ret Interactive::commitAndroidSafSave(const io::path_t& stagedFile) const
 {
     const QString path = stagedFile.toQString();
@@ -1251,6 +1395,9 @@ Ret Interactive::commitAndroidSafSaveMulti(const io::paths_t& stagedFiles, const
         LOGE() << "ANDROID cannot resolve destination folder for multi-file export:" << target.uri;
         return make_ret(Ret::Code::UnknownError);
     }
+    if (!folder.endsWith('/')) {
+        folder += '/';
+    }
 
     // Remove the empty document(s) the picker created for the base file name.
     androidSafDeletePlaceholder(target.uri);
@@ -1264,6 +1411,9 @@ Ret Interactive::commitAndroidSafSaveMulti(const io::paths_t& stagedFiles, const
         bool ok = !uri.isEmpty() && androidSafCopyFromLocalFile(uri, stagedPath);
         if (!ok) {
             // Fallback: write directly when the folder maps to shared storage.
+            if (!uri.isEmpty()) {
+                androidSafDeletePlaceholder(uri);
+            }
             const QString directPath = "/storage/emulated/0/" + folder + displayName;
             ok = androidIsAllFilesAccessGranted() && androidWriteLocalFile(stagedPath, directPath);
         }
@@ -1467,11 +1617,15 @@ Ret Interactive::revealInFileBrowser(const io::path_t& filePath) const
     SafSaveTarget target = s_safSaveTargets.value(stagedPath);
     if (target.uri.isEmpty()) {
         const QString fileName = QFileInfo(stagedPath).fileName();
+        int matches = 0;
         for (auto it = s_safSaveTargets.cbegin(); it != s_safSaveTargets.cend(); ++it) {
             if (QFileInfo(it.key()).fileName() == fileName && !fileName.isEmpty()) {
                 target = it.value();
-                break;
+                ++matches;
             }
+        }
+        if (matches != 1) {
+            target = SafSaveTarget();
         }
     }
     if (!target.uri.isEmpty()) {
@@ -1481,6 +1635,24 @@ Ret Interactive::revealInFileBrowser(const io::path_t& filePath) const
         }
         LOGE() << "ANDROID failed to open destination folder for" << target.uri;
         return make_ret(Ret::Code::UnknownError);
+    }
+
+    // A direct path in shared storage (the normal Downloads export path).
+    QString directPath = stagedPath;
+    static const QString rootPrefix = "/storage/emulated/0/";
+    if (!directPath.startsWith(rootPrefix)) {
+        const QString external = androidExternalStoragePath(stagedPath);
+        if (!external.isEmpty()) {
+            directPath = external;
+        }
+    }
+    if (directPath.startsWith(rootPrefix)) {
+        const QString rel = directPath.mid(rootPrefix.size());
+        const int slash = rel.lastIndexOf('/');
+        const QString folder = slash >= 0 ? rel.left(slash) : QString();
+        if (androidOpenSafFolder(folder)) {
+            return make_ok();
+        }
     }
     return make_ret(Ret::Code::NotSupported);
 #elif defined(Q_OS_MACOS)

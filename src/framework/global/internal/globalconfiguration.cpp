@@ -25,6 +25,7 @@
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QCoreApplication>
 #include <QDirIterator>
@@ -93,27 +94,25 @@ QString GlobalConfiguration::resolveAppDataPath() const
     if (!QFile::exists(sfPath)) {
         QFile src(":/android_soundfont/MS Basic.sf3");
         if (src.open(QIODevice::ReadOnly)) {
-            const QString tmpPath = sfPath + ".tmp";
-            QFile dst(tmpPath);
-            if (dst.open(QIODevice::WriteOnly)) {
-                char buf[256 * 1024];
-                qint64 n = 0;
-                while ((n = src.read(buf, sizeof(buf))) > 0) {
-                    dst.write(buf, n);
+            QSaveFile dst(sfPath);
+            bool ok = dst.open(QIODevice::WriteOnly);
+            char buf[256 * 1024];
+            qint64 n = 0;
+            while (ok && (n = src.read(buf, sizeof(buf))) > 0) {
+                if (dst.write(buf, n) != n) {
+                    ok = false;
                 }
-                dst.close();
-                if (QFile::exists(sfPath)) {
-                    QFile::remove(sfPath);
-                }
-                if (dst.rename(sfPath)) {
-                    LOGI() << "Extracted default SoundFont to " << sfPath;
-                } else {
-                    LOGE() << "Failed to rename extracted SoundFont: " << sfPath;
-                }
-            } else {
-                LOGE() << "Failed to write default SoundFont: " << sfPath;
+            }
+            if (src.error() != QFileDevice::NoError) {
+                ok = false;
             }
             src.close();
+            if (ok && dst.commit()) {
+                LOGI() << "Extracted default SoundFont to " << sfPath;
+            } else {
+                dst.cancelWriting();
+                LOGE() << "Failed to write default SoundFont: " << sfPath;
+            }
         } else {
             LOGE() << "Failed to open bundled default SoundFont resource";
         }
@@ -133,13 +132,25 @@ QString GlobalConfiguration::resolveAppDataPath() const
         const QFileInfoList entries = resDir.entryInfoList(QDir::Files);
         for (const QFileInfo& fi : entries) {
             const QString dstPath = localeDirPath + "/" + fi.fileName();
-            QFile dst(dstPath);
-            if (dst.exists()) {
+            if (QFileInfo::exists(dstPath) && QFileInfo(dstPath).size() == fi.size()) {
                 continue;
             }
             QFile src(fi.absoluteFilePath());
-            if (src.open(QIODevice::ReadOnly) && dst.open(QIODevice::WriteOnly)) {
-                dst.write(src.readAll());
+            if (!src.open(QIODevice::ReadOnly)) {
+                LOGE() << "Failed to extract translation " << fi.fileName();
+                continue;
+            }
+            QSaveFile dst(dstPath);
+            bool ok = dst.open(QIODevice::WriteOnly);
+            const QByteArray data = ok ? src.readAll() : QByteArray();
+            if (ok && src.error() == QFileDevice::NoError && dst.write(data) == data.size()) {
+                ok = dst.commit();
+            } else {
+                ok = false;
+                dst.cancelWriting();
+            }
+            src.close();
+            if (ok) {
                 LOGI() << "Extracted translation to " << dstPath;
             } else {
                 LOGE() << "Failed to extract translation " << fi.fileName();
@@ -151,22 +162,44 @@ QString GlobalConfiguration::resolveAppDataPath() const
     // appDataPath()/templates).
     {
         const QString templatesDirPath = dir.absoluteFilePath("templates");
-        if (!QFile::exists(templatesDirPath + "/categories.json")) {
-            const QString resPrefix = ":/android_templates/";
-            QDirIterator it(":/android_templates", QDir::Files, QDirIterator::Subdirectories);
-            int extracted = 0;
-            while (it.hasNext()) {
-                const QString srcPath = it.next();
-                const QString relPath = srcPath.mid(resPrefix.length());
-                const QString dstPath = templatesDirPath + "/" + relPath;
-                QDir().mkpath(QFileInfo(dstPath).absolutePath());
-                QFile::remove(dstPath);
-                if (QFile::copy(srcPath, dstPath)) {
-                    ++extracted;
-                } else {
-                    LOGE() << "Failed to extract template " << relPath;
+        const QString resPrefix = ":/android_templates/";
+        QDirIterator it(":/android_templates", QDir::Files, QDirIterator::Subdirectories);
+        int extracted = 0;
+        while (it.hasNext()) {
+            const QString srcPath = it.next();
+            const QString relPath = srcPath.mid(resPrefix.length());
+            const QString dstPath = templatesDirPath + "/" + relPath;
+            const QFileInfo srcInfo(srcPath);
+            if (QFileInfo::exists(dstPath) && QFileInfo(dstPath).size() == srcInfo.size()) {
+                continue;
+            }
+            QDir().mkpath(QFileInfo(dstPath).absolutePath());
+            QFile src(srcPath);
+            if (!src.open(QIODevice::ReadOnly)) {
+                LOGE() << "Failed to read template resource " << relPath;
+                continue;
+            }
+            QSaveFile dst(dstPath);
+            bool ok = dst.open(QIODevice::WriteOnly);
+            char buf[128 * 1024];
+            qint64 n = 0;
+            while (ok && (n = src.read(buf, sizeof(buf))) > 0) {
+                if (dst.write(buf, n) != n) {
+                    ok = false;
                 }
             }
+            if (src.error() != QFileDevice::NoError) {
+                ok = false;
+            }
+            src.close();
+            if (ok && dst.commit()) {
+                ++extracted;
+            } else {
+                dst.cancelWriting();
+                LOGE() << "Failed to extract template " << relPath;
+            }
+        }
+        if (extracted > 0) {
             LOGI() << "Extracted Android templates: " << extracted << " files to " << templatesDirPath;
         }
     }

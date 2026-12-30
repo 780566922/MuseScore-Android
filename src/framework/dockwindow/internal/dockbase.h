@@ -126,6 +126,8 @@ public:
     void setFramePanelOrder(int order);
 
     Q_INVOKABLE bool isOpen() const;
+    Q_INVOKABLE bool isCurrentTab() const;
+    Q_INVOKABLE void setAsCurrentTab();
     Q_INVOKABLE void open();
     Q_INVOKABLE void close();
     Q_INVOKABLE void resize(int width, int height);
