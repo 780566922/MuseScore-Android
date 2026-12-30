@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "async/notification.h"
@@ -32,6 +33,8 @@ namespace mu::notation {
 struct AudioClipWave {
     int startTick = 0;          //! where on the score the clip starts
     int endTick = 0;            //! where on the score the part that is heard ends
+    std::string sourceName;     //! the audio file the clip was loaded from
+    double totalSec = 0.0;      //! length of the whole audio file, in seconds
     std::vector<float> peaks;   //! furthest the wave swings up, in [0, 1]
     std::vector<float> troughs; //! furthest it swings down, in [-1, 0]
     std::vector<float> rmses;   //! loudness on the average, in [0, 1]

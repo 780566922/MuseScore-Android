@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include <QColor>
@@ -48,12 +49,13 @@ namespace mu::notation {
 //! wave, the measures and the beats be read off one another: they are all placed
 //! by the one sum.
 //!
-//! The whole score fits the track to begin with, and it can be zoomed into:
-//! the wheel (or a pinch on a trackpad) zooms about whatever is under the
-//! pointer, the buttons in the corner zoom about the middle, and dragging the
-//! track with nothing held down slides the view along the score. Holding Alt
-//! (Option) while dragging slides the clip itself instead, which is the one
-//! gesture that changes the score, and so is the one that asks to be meant.
+//! A new clip opens zoomed into its first eight seconds, and the track can be
+//! zoomed into further: the wheel (or a pinch on a trackpad) zooms about
+//! whatever is under the pointer, the buttons in the corner zoom about the
+//! middle, and dragging the track with nothing held down slides the view along
+//! the score. Holding Alt (Option) while dragging slides the clip itself
+//! instead, which is the one gesture that changes the score, and so is the one
+//! that asks to be meant.
 //!
 //! Dragging the clip only ever moves it, never shortens it: the part of it that
 //! ends up before the beginning of the score, or past its end, is simply not
@@ -159,6 +161,7 @@ private:
     void rebuild();
 
     void applyZoom(double zoom, double anchorTick, double anchorRatio);
+    void applyDefaultClipView();
     void setViewRange(int fromTick, int toTick);
 
     void zoomAt(double x, double factor);
@@ -209,6 +212,11 @@ private:
     int m_viewToTick = 0;
     double m_zoom = 1.0;
     bool m_viewInitialised = false;
+    //! NOTE Which audio file the view was last set up for. A clip that has just
+    //! been imported (or replaced) gets the default zoomed-in view; the same clip
+    //! being dragged keeps whatever view the user is working in.
+    std::string m_clipSource;
+    double m_clipTotalSec = 0.0;
 
     std::vector<int> m_barTicks;
     std::vector<int> m_barNumbers;

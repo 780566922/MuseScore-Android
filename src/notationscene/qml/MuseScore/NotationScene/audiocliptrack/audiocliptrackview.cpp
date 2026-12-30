@@ -27,6 +27,7 @@
 #include <QtGui/qevent.h>
 
 #include "engraving/dom/measure.h"
+#include "engraving/dom/tempo.h"
 #include "engraving/dom/score.h"
 #include "engraving/types/constants.h"
 #include "engraving/types/fraction.h"
@@ -58,6 +59,12 @@ static constexpr int MIN_TICKS_PER_BEAT = Constants::DIVISION / 4;
 static constexpr int MIN_ZOOMED_TICKS = Constants::DIVISION * 2;
 static constexpr double ZOOM_STEP = 1.5;
 
+//! New clips open zoomed into their first eight seconds, the way the desktop
+//! audio player does: that is enough to see the attacks against the first few
+//! measures and line the clip up without zooming in first. A clip shorter than
+//! that is shown whole.
+static constexpr double DEFAULT_AUDIO_VIEW_SECONDS = 8.0;
+
 AudioClipTrackView::AudioClipTrackView(QQuickItem* parent)
     : QQuickPaintedItem(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
 {
@@ -86,6 +93,9 @@ void AudioClipTrackView::componentComplete()
 
     if (globalContext()) {
         globalContext()->currentNotationChanged().onNotify(this, [this]() {
+            m_viewInitialised = false;
+            m_clipSource.clear();
+            m_clipTotalSec = 0.0;
             rebuild();
         });
 
@@ -181,15 +191,33 @@ void AudioClipTrackView::rebuild()
 
     //! NOTE Zooming is kept across a rebuild - the clip being moved, or the score
     //! being edited, does not throw away where the track had been zoomed to - and
-    //! it is the middle of what was in view that is held still.
+    //! it is the middle of what was in view that is held still. A newly loaded or
+    //! replaced clip is the exception: it is opened at the default zoomed-in view
+    //! around the first eight seconds so the clip can be lined up straight away.
     const bool firstTime = !m_viewInitialised;
-    const double zoom = firstTime ? 1.0 : m_zoom;
-    const double middle = firstTime
-                          ? double(m_contentFromTick + m_contentToTick) * 0.5
-                          : double(m_viewFromTick + m_viewToTick) * 0.5;
+    const std::string clipSource = m_wave.isValid() ? m_wave.sourceName : std::string();
+    const bool newClip = m_wave.isValid() && (firstTime
+                                             || clipSource != m_clipSource
+                                             || std::abs(m_wave.totalSec - m_clipTotalSec) > 0.01);
 
-    applyZoom(zoom, middle, 0.5);
+    m_clipSource = clipSource;
+    m_clipTotalSec = m_wave.isValid() ? m_wave.totalSec : 0.0;
     m_viewInitialised = true;
+
+    if (newClip) {
+        applyDefaultClipView();
+    } else if (firstTime) {
+        applyZoom(1.0, double(m_contentFromTick + m_contentToTick) * 0.5, 0.5);
+    } else if (m_viewToTick > m_viewFromTick) {
+        //! NOTE Keep the same stretch of score in view rather than the same
+        //! zoom percentage: the content span grows when the clip is dragged
+        //! past either end of the score, and holding the percentage would zoom
+        //! the whole view out from under the user mid-adjustment.
+        setViewRange(m_viewFromTick, m_viewToTick);
+    } else {
+        const double middle = double(m_contentFromTick + m_contentToTick) * 0.5;
+        applyZoom(m_zoom, middle, 0.5);
+    }
 
     invalidateStatic();
 
@@ -278,7 +306,7 @@ void AudioClipTrackView::setViewRange(int fromTick, int toTick)
 void AudioClipTrackView::applyZoom(double zoom, double anchorTick, double anchorRatio)
 {
     const double span = contentSpan();
-    if (span <= 0.0 || width() <= 0.0) {
+    if (span <= 0.0) {
         return;
     }
 
@@ -288,6 +316,46 @@ void AudioClipTrackView::applyZoom(double zoom, double anchorTick, double anchor
     const double from = anchorTick - ratio * viewSpan;
 
     setViewRange(int(std::lround(from)), int(std::lround(from + viewSpan)));
+}
+
+void AudioClipTrackView::applyDefaultClipView()
+{
+    if (!m_wave.isValid()) {
+        zoomToFit();
+        return;
+    }
+
+    const INotationPtr notation = globalContext() ? globalContext()->currentNotation() : nullptr;
+    const Score* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
+    const TempoMap* tempoMap = score ? score->tempomap() : nullptr;
+    if (!tempoMap) {
+        zoomToFit();
+        return;
+    }
+
+    //! NOTE The default view starts where the score begins, or where the clip
+    //! begins if it has been placed after the first measure. Eight seconds of
+    //! audio are shown from there, converted through the score's own tempo map so
+    //! that the span is right at any tempo and through tempo changes too.
+    const int fromTick = std::max(0, m_wave.startTick);
+    if (m_wave.totalSec <= DEFAULT_AUDIO_VIEW_SECONDS + 0.01) {
+        const int toTick = std::max(fromTick + 1, m_wave.endTick);
+        if (toTick > fromTick) {
+            setViewRange(fromTick, toTick);
+            return;
+        }
+        zoomToFit();
+        return;
+    }
+
+    const double fromSec = tempoMap->tick2time(fromTick);
+    const int toTick = tempoMap->time2tick(fromSec + DEFAULT_AUDIO_VIEW_SECONDS);
+    if (toTick <= fromTick) {
+        zoomToFit();
+        return;
+    }
+
+    setViewRange(fromTick, toTick);
 }
 
 void AudioClipTrackView::zoomAt(double x, double factor)
@@ -1147,9 +1215,12 @@ void AudioClipTrackView::geometryChange(const QRectF& newGeometry, const QRectF&
     if (m_viewInitialised && width() > 0.0 && m_viewToTick <= m_viewFromTick
         && m_contentToTick > m_contentFromTick) {
         //! NOTE The first rebuild may run before the item has been laid out and
-        //! got its width, in which case applyZoom() was skipped. Fit the whole
-        //! score now that there is room to draw it.
-        applyZoom(1.0, double(m_contentFromTick + m_contentToTick) * 0.5, 0.5);
+        //! got its width. Set up the view now that there is room to draw it.
+        if (m_wave.isValid()) {
+            applyDefaultClipView();
+        } else {
+            applyZoom(1.0, double(m_contentFromTick + m_contentToTick) * 0.5, 0.5);
+        }
     }
     invalidateStatic();
 }

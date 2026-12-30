@@ -30,6 +30,8 @@
 
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/tempo.h"
+#include "engraving/types/constants.h"
 #include "notation/iaudioclipwaveprovider.h"
 #include "notation/inotationelements.h"
 #include "engraving/dom/stafftext.h"
@@ -76,6 +78,16 @@ static const ActionCode TOGGLE_HEAR_PLAYBACK_WHEN_EDITING_CODE("toggle-hear-play
 static const ActionCode ATTACH_AUDIO_CLIP_CODE("attach-audio-clip");
 static const ActionCode DETACH_AUDIO_CLIP_CODE("detach-audio-clip");
 static const ActionCode MOVE_AUDIO_CLIP_CODE("move-audio-clip");
+
+static double tempoBpsAtTick(const Score* score, int tick)
+{
+    if (!score || !score->tempomap()) {
+        return 2.0;
+    }
+
+    const BeatsPerSecond tempo = score->tempomap()->multipliedTempo(tick);
+    return tempo.val > 0.0 ? tempo.val : 2.0;
+}
 
 static AudioOutputParams makeReverbOutputParams()
 {
@@ -1419,14 +1431,57 @@ void PlaybackController::setupAudioClipTrack()
 muse::audio::secs_t PlaybackController::audioClipStartSec(int startTick) const
 {
     const mu::notation::INotationPlaybackPtr playback = notationPlayback();
-    if (!playback) {
+    const Score* score = m_notation && m_notation->elements() ? m_notation->elements()->msScore() : nullptr;
+    if (!playback || !score) {
         return 0.0;
+    }
+
+    if (startTick == 0) {
+        return 0.0;
+    }
+
+    const int scoreEndTick = score->lastMeasureMM() ? score->lastMeasureMM()->endTick().ticks() : 0;
+    const double ticksPerSecond = double(Constants::DIVISION) * tempoBpsAtTick(score, 0);
+
+    //! NOTE A clip may be dragged before the first measure or past the last
+    //! one. The score's timeline is extrapolated at the tempo of its edge in
+    //! those stretches instead of being clamped back to zero: the overhang is
+    //! then skipped on playback (left) or left silent first (right).
+    if (startTick < 0) {
+        return double(startTick) / ticksPerSecond;
+    }
+
+    if (startTick >= scoreEndTick) {
+        const double endTempoTicks = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
+        return playback->totalPlayTime() + double(startTick - scoreEndTick) / endTempoTicks;
     }
 
     const muse::RetVal<muse::midi::tick_t> playedTick = playback->playPositionTickByRawTick(startTick);
     const muse::midi::tick_t tick = playedTick.ret ? playedTick.val : startTick;
 
     return playedTickToSecs(int(tick));
+}
+
+int PlaybackController::rawTickAtSec(muse::audio::secs_t sec) const
+{
+    const mu::notation::INotationPlaybackPtr playback = notationPlayback();
+    const Score* score = m_notation && m_notation->elements() ? m_notation->elements()->msScore() : nullptr;
+    if (!playback || !score) {
+        return 0;
+    }
+
+    if (sec < 0.0) {
+        return int(std::llround(sec * double(Constants::DIVISION) * tempoBpsAtTick(score, 0)));
+    }
+
+    const muse::audio::secs_t total = playback->totalPlayTime();
+    if (total <= 0.0 || sec <= total) {
+        return playback->secToTick(sec);
+    }
+
+    const int scoreEndTick = score->lastMeasureMM() ? score->lastMeasureMM()->endTick().ticks() : 0;
+    const double endTempoTicks = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
+    return scoreEndTick + int(std::llround((sec - total) * endTempoTicks));
 }
 
 muse::Ret PlaybackController::attachAudioClip(const muse::io::path_t& path)
@@ -1522,9 +1577,10 @@ mu::notation::AudioClipWave PlaybackController::clipWave(size_t bucketCount) con
     const double startSec = audioClipStartSec(clip.startTick);
     const double endSec = startSec + (envelope.toSec - envelope.fromSec);
 
-    const mu::notation::INotationPlaybackPtr playback = notationPlayback();
     wave.startTick = clip.startTick;
-    wave.endTick = clip.startTick + int(playback->secToTick(endSec) - playback->secToTick(startSec));
+    wave.endTick = rawTickAtSec(endSec);
+    wave.sourceName = clip.fileName.toStdString();
+    wave.totalSec = envelope.totalSec;
     wave.peaks = std::move(envelope.peaks);
     wave.troughs = std::move(envelope.troughs);
     wave.rmses = std::move(envelope.rmses);
