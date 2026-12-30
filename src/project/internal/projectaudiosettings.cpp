@@ -289,6 +289,20 @@ void ProjectAudioSettings::setAudioClipData(const muse::ByteArray& data)
     m_settingsChanged.notify();
 }
 
+void ProjectAudioSettings::setAudioClipAndData(const AudioClipInfo& clip, const muse::ByteArray& data)
+{
+    const bool clipChanged = (m_audioClip != clip);
+    const bool dataChanged = (m_audioClipData != data);
+    if (!clipChanged && !dataChanged) {
+        return;
+    }
+
+    m_audioClip = clip;
+    m_audioClipData = data;
+    m_audioClipChanged.notify();
+    m_settingsChanged.notify();
+}
+
 const muse::audio::AudioOutputParams& ProjectAudioSettings::audioClipOutputParams() const
 {
     return m_audioClipOutputParams;

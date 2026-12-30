@@ -107,33 +107,43 @@ AudioClipResolver::AudioClipResolver(const muse::modularity::ContextPtr& iocCtx)
     }
 }
 
-void AudioClipResolver::setClipData(const AudioResourceId& id, const ByteArray& data,
+bool AudioClipResolver::setClipData(const AudioResourceId& id, const ByteArray& data,
                                     secs_t startSec, secs_t inSec, secs_t outSec)
 {
-    codec::AudioData decoded;
+    std::shared_ptr<codec::AudioData> decoded;
 
-    if (!codec::AudioDecoder::decodeMemory(data, decoded)) {
-        LOGE() << "unable to decode the audio clip: " << id;
-        return;
+    auto cacheIt = m_cache.find(id);
+    if (cacheIt != m_cache.end() && cacheIt->second.raw == data) {
+        decoded = cacheIt->second.decoded;
+    } else {
+        decoded = std::make_shared<codec::AudioData>();
+        if (!codec::AudioDecoder::decodeMemory(data, *decoded)) {
+            LOGE() << "unable to decode the audio clip: " << id;
+            return false;
+        }
+
+        LOGI() << "decoded audio clip '" << id << "': " << decoded->sampleRate << " Hz, "
+               << decoded->channels << " channel(s), "
+               << static_cast<double>(decoded->framesCount()) / decoded->sampleRate << " s, "
+               << "starts at " << startSec << " s, trim " << inSec << ".." << outSec;
+
+        m_envelopes[id] = makeEnvelope(*decoded);
+        m_cache[id] = CachedClip { data, decoded };
     }
-
-    LOGI() << "decoded audio clip '" << id << "': " << decoded.sampleRate << " Hz, "
-           << decoded.channels << " channel(s), "
-           << static_cast<double>(decoded.framesCount()) / decoded.sampleRate << " s, "
-           << "starts at " << startSec << " s, trim " << inSec << ".." << outSec;
 
     synth::AudioClipParams params;
     params.startSec = startSec;
     params.inSec = inSec;
     params.outSec = outSec;
 
-    m_envelopes[id] = makeEnvelope(decoded);
-    m_resolver->setClipData(id, std::make_shared<codec::AudioData>(std::move(decoded)), params);
+    m_resolver->setClipData(id, decoded, params);
+    return true;
 }
 
 void AudioClipResolver::clearClipData(const AudioResourceId& id)
 {
     m_envelopes.erase(id);
+    m_cache.erase(id);
     m_resolver->clearClipData(id);
 }
 

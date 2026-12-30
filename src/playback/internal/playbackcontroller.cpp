@@ -1337,6 +1337,8 @@ void PlaybackController::onTrackNewlyAdded(const InstrumentTrackId& instrumentTr
 
 void PlaybackController::setupNewCurrentSequence(const TrackSequenceId sequenceId)
 {
+    ++m_audioClipRequestId;
+    m_audioClipTrackId = 0;
     playback()->removeAllTracks(m_currentSequenceId);
 
     m_currentSequenceId = sequenceId;
@@ -1373,7 +1375,11 @@ void PlaybackController::setupAudioClipTrack()
     }
 
     const AudioResourceId resourceId = clip.fileName.toStdString();
-    audioClipResolver()->setClipData(resourceId, data, audioClipStartSec(clip.startTick), clip.inOffset, clip.outOffset);
+    if (!audioClipResolver()->setClipData(resourceId, data, audioClipStartSec(clip.startTick), clip.inOffset, clip.outOffset)) {
+        LOGE() << "unable to decode the audio clip: " << resourceId;
+        m_clipWaveChanged.notify();
+        return;
+    }
 
     AudioResourceMeta meta;
     meta.id = resourceId;
@@ -1388,9 +1394,18 @@ void PlaybackController::setupAudioClipTrack()
     inParams.resourceMeta = meta;
     AudioOutputParams outParams = audioSettings()->audioClipOutputParams();
 
-    playback()->addTrack(m_currentSequenceId, muse::trc("playback", "伴奏"), std::move(playbackData),
+    const uint64_t requestId = ++m_audioClipRequestId;
+    const TrackSequenceId sequenceId = m_currentSequenceId;
+    playback()->addTrack(sequenceId, muse::trc("playback", "伴奏"), std::move(playbackData),
                          AudioParams { std::move(inParams), std::move(outParams) })
-    .onResolve(this, [this](const TrackId trackId, const AudioParams&) {
+    .onResolve(this, [this, requestId, sequenceId](const TrackId trackId, const AudioParams&) {
+        if (requestId != m_audioClipRequestId || sequenceId != m_currentSequenceId) {
+            // A newer clip/sequence request superseded this one: discard the stale track.
+            if (playback()) {
+                playback()->removeTrack(sequenceId, trackId);
+            }
+            return;
+        }
         m_audioClipTrackId = trackId;
         m_trackAdded.send(trackId);
     })
@@ -1426,21 +1441,23 @@ muse::Ret PlaybackController::attachAudioClip(const muse::io::path_t& path)
         return data.ret;
     }
 
-    if (!audioClipResolver()->isDecodable(data.val)) {
-        LOGE() << "unable to decode the audio file: " << path;
-        return muse::make_ret(muse::Ret::Code::UnknownError);
-    }
-
     project::AudioClipInfo clip = audioSettings()->audioClip();
     const muse::String previousName = clip.fileName;
     clip.fileName = muse::io::filename(path).toString();
 
-    audioSettings()->setAudioClip(clip);
-    audioSettings()->setAudioClipData(data.val);
+    // Decode once and register the clip under its id; the settings notification
+    // that follows reuses this decoded data instead of decoding it again.
+    const AudioResourceId resourceId = clip.fileName.toStdString();
+    if (!audioClipResolver()->setClipData(resourceId, data.val, audioClipStartSec(clip.startTick),
+                                          clip.inOffset, clip.outOffset)) {
+        LOGE() << "unable to decode the audio file: " << path;
+        return muse::make_ret(muse::Ret::Code::UnknownError);
+    }
 
     if (!previousName.isEmpty() && previousName != clip.fileName) {
         audioClipResolver()->clearClipData(previousName.toStdString());
     }
+    audioSettings()->setAudioClipAndData(clip, data.val);
 
     return muse::make_ok();
 }
@@ -1456,8 +1473,7 @@ void PlaybackController::detachAudioClip()
         return;
     }
 
-    audioSettings()->setAudioClip(project::AudioClipInfo());
-    audioSettings()->setAudioClipData(ByteArray());
+    audioSettings()->setAudioClipAndData(project::AudioClipInfo(), ByteArray());
     if (audioClipResolver()) {
         audioClipResolver()->clearClipData(clip.fileName.toStdString());
     }
@@ -1523,13 +1539,17 @@ muse::async::Notification PlaybackController::clipWaveChanged() const
 
 void PlaybackController::removeAudioClipTrack()
 {
+    ++m_audioClipRequestId;
+
     if (m_audioClipTrackId == 0 || !playback()) {
+        m_audioClipTrackId = 0;
         return;
     }
 
-    playback()->removeTrack(m_currentSequenceId, m_audioClipTrackId);
-    m_trackRemoved.send(m_audioClipTrackId);
+    const TrackId trackId = m_audioClipTrackId;
     m_audioClipTrackId = 0;
+    playback()->removeTrack(m_currentSequenceId, trackId);
+    m_trackRemoved.send(trackId);
 }
 
 muse::audio::TrackId PlaybackController::audioClipTrackId() const

@@ -40,7 +40,7 @@ class AudioClipResolver : public IAudioClipResolver
 public:
     explicit AudioClipResolver(const muse::modularity::ContextPtr& iocCtx = nullptr);
 
-    void setClipData(const muse::audio::AudioResourceId& id, const muse::ByteArray& data,
+    bool setClipData(const muse::audio::AudioResourceId& id, const muse::ByteArray& data,
                      muse::secs_t startSec, muse::secs_t inSec, muse::secs_t outSec) override;
     void clearClipData(const muse::audio::AudioResourceId& id) override;
     bool clipEnvelope(const muse::audio::AudioResourceId& id, muse::secs_t inSec, muse::secs_t outSec,
@@ -60,7 +60,15 @@ public:
     };
 
 private:
+    struct CachedClip {
+        muse::ByteArray raw;
+        std::shared_ptr<muse::audio::codec::AudioData> decoded;
+    };
+
     std::shared_ptr<muse::audio::synth::AudioFileResolver> m_resolver;
     std::unordered_map<muse::audio::AudioResourceId, Envelope> m_envelopes;
+    //! Keeps the last decode of each clip so moving or re-aligning it does not
+    //! decode (and scan) the whole audio file again.
+    std::unordered_map<muse::audio::AudioResourceId, CachedClip> m_cache;
 };
 }

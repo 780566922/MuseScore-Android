@@ -275,6 +275,7 @@ private:
     muse::async::Asyncable m_seqAsyncReceiver; //! HACK - see PlaybackController::setupSequenceTracks
 
     muse::audio::TrackId m_audioClipTrackId = 0;
+    uint64_t m_audioClipRequestId = 0; //! invalidates in-flight addTrack requests
     muse::async::Notification m_clipWaveChanged;
 
     InstrumentTrackIdMap m_instrumentTrackIdMap;

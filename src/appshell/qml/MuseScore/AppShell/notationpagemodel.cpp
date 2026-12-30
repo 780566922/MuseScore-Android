@@ -409,7 +409,7 @@ void NotationPageModel::doUpdateAudioPanelVisibility()
         return;
     }
 
-    //! NOTE Opening the panel is handled by the top-bar "音频" toggle, so it can
+    //! NOTE Opening the panel is handled by the top-bar "伴奏" toggle, so it can
     //! also be opened when no clip exists yet. Only auto-show it the first time
     //! a clip appears; after that the user's choice to hide it must be kept.
     if (m_audioClipAutoShown) {

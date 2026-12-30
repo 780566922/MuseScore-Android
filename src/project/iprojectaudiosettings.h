@@ -100,6 +100,8 @@ public:
     virtual void setAudioClip(const AudioClipInfo& clip) = 0;
     virtual muse::ByteArray audioClipData() const = 0;
     virtual void setAudioClipData(const muse::ByteArray& data) = 0;
+    //! Sets both the clip info and its bytes with a single change notification.
+    virtual void setAudioClipAndData(const AudioClipInfo& clip, const muse::ByteArray& data) = 0;
     virtual const muse::audio::AudioOutputParams& audioClipOutputParams() const = 0;
     virtual void setAudioClipOutputParams(const muse::audio::AudioOutputParams& params, bool notifySettingsChanged = true) = 0;
     virtual muse::async::Notification audioClipChanged() const = 0;

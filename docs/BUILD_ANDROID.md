@@ -69,11 +69,11 @@ build.android/src/app/android-build/build/outputs/apk/debug/android-build-debug.
 set(MUSE_APP_VERSION_MAJOR "4")
 set(MUSE_APP_VERSION_MINOR "7")
 set(MUSE_APP_VERSION_PATCH "8")
-set(MUSE_APP_VERSION_LABEL "6")  # 内部版本号：4.7.8-6
+set(MUSE_APP_VERSION_LABEL "7")  # 内部版本号：4.7.8-7
 ```
 
 - 工程文件格式 `MSC_VERSION=470` / `"4.70"` 保持不变，不要高于官方 4.7.8。
-- APK 的 `versionCode` 由 Qt 根据版本号生成（`470806` 对应 `4.7.8-6`）。
+- APK 的 `versionCode` 由 Qt 根据版本号生成（`470807` 对应 `4.7.8-7`）。
 
 ## 安装到设备
 

@@ -36,6 +36,14 @@ Item {
 
     anchors.fill: parent
 
+    //! NOTE Reopening the panel always shows the waveform again, even if it was
+    //! collapsed before the panel was closed.
+    onVisibleChanged: {
+        if (visible) {
+            collapsed = false
+        }
+    }
+
     AudioClipTrackView {
         id: track
 

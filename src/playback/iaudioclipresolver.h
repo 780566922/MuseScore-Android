@@ -67,7 +67,8 @@ public:
     //! `outSec` means "play on until the end of the clip".
     //!
     //! This must be called before the track is added to the engine.
-    virtual void setClipData(const muse::audio::AudioResourceId& id, const muse::ByteArray& data,
+    //! Returns false if the data could not be decoded.
+    virtual bool setClipData(const muse::audio::AudioResourceId& id, const muse::ByteArray& data,
                              muse::secs_t startSec, muse::secs_t inSec, muse::secs_t outSec) = 0;
 
     virtual void clearClipData(const muse::audio::AudioResourceId& id) = 0;

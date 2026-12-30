@@ -21,8 +21,6 @@
 
 #include "aaudioaudiodriver.h"
 
-#include <atomic>
-
 #include "log.h"
 
 using namespace muse;
@@ -59,7 +57,7 @@ bool AAudioDriver::open(const Spec& spec, Spec* activeSpec)
     }
 
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
     AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
     AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
@@ -81,18 +79,27 @@ bool AAudioDriver::open(const Spec& spec, Spec* activeSpec)
     m_activeSpec = spec;
     m_activeSpec.output.sampleRate = static_cast<sample_rate_t>(AAudioStream_getSampleRate(m_stream));
     m_activeSpec.output.audioChannelCount = static_cast<audioch_t>(AAudioStream_getChannelCount(m_stream));
-    m_activeSpec.output.samplesPerChannel = static_cast<samples_t>(AAudioStream_getFramesPerBurst(m_stream));
+    //! NOTE The data callback is called with the stream's actual callback size,
+    //! which may differ from the requested one; report that back to the engine
+    //! so its buffers match the callback.
+    int32_t framesPerCallback = AAudioStream_getFramesPerDataCallback(m_stream);
+    if (framesPerCallback <= 0) {
+        framesPerCallback = AAudioStream_getFramesPerBurst(m_stream);
+    }
+    m_activeSpec.output.samplesPerChannel = static_cast<samples_t>(framesPerCallback);
+
+    // Publish the real stream format before starting, so the first data callback
+    // already matches the engine's buffer sizes.
+    m_activeSpecChanged.send(m_activeSpec);
+    if (activeSpec) {
+        *activeSpec = m_activeSpec;
+    }
 
     result = AAudioStream_requestStart(m_stream);
     if (result != AAUDIO_OK) {
         LOGE() << "AAudioStream_requestStart failed: " << AAudio_convertResultToText(result);
         close();
         return false;
-    }
-
-    m_activeSpecChanged.send(m_activeSpec);
-    if (activeSpec) {
-        *activeSpec = m_activeSpec;
     }
 
     LOGI() << "AAudio opened: sampleRate=" << m_activeSpec.output.sampleRate
@@ -158,12 +165,6 @@ aaudio_data_callback_result_t AAudioDriver::dataCallback(AAudioStream* /*stream*
     const Spec* spec = static_cast<const Spec*>(userData);
     if (!spec || !spec->callback || !audioData || numFrames <= 0) {
         return AAUDIO_CALLBACK_RESULT_STOP;
-    }
-
-    // TEMP AUDIO DIAGNOSTIC
-    static std::atomic<int> s_callbackCount { 0 };
-    if (s_callbackCount.fetch_add(1) == 0) {
-        LOGI() << "AAudio dataCallback first call: numFrames=" << numFrames;
     }
 
     const int len = static_cast<int>(numFrames * spec->output.audioChannelCount * sizeof(float));

@@ -968,6 +968,7 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
         m_longPressTimer.stop();
 
         const bool movedClip = m_dragMode == DragMode::MoveClip;
+        const bool wasPan = m_dragMode == DragMode::PanView;
         const int movedBy = m_dragDeltaTicks;
         const double releaseX = hasReleased ? releasedPos.x() : m_pressX;
         const int tick = m_wave.startTick + movedBy;
@@ -982,9 +983,11 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
             if (movedBy != 0 && actionsDispatcher()) {
                 actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(tick));
             }
-        } else if (hasReleased) {
+        } else if (hasReleased && !wasPan) {
             //! NOTE A press that never turned into a drag is a tap, and a tap on
-            //! the track picks out where the score is to be played from.
+            //! the track picks out where the score is to be played from. A pan
+            //! must not seek on release, or the play position would jump to
+            //! wherever the finger happened to lift.
             seekToTick(int(std::lround(tickForX(releaseX))));
         }
 
@@ -1141,6 +1144,13 @@ void AudioClipTrackView::geometryChange(const QRectF& newGeometry, const QRectF&
 
     //! NOTE The wave is drawn a point at a time, and a point per pixel, so a
     //! track that has been made wider or narrower has to have it drawn again.
+    if (m_viewInitialised && width() > 0.0 && m_viewToTick <= m_viewFromTick
+        && m_contentToTick > m_contentFromTick) {
+        //! NOTE The first rebuild may run before the item has been laid out and
+        //! got its width, in which case applyZoom() was skipped. Fit the whole
+        //! score now that there is room to draw it.
+        applyZoom(1.0, double(m_contentFromTick + m_contentToTick) * 0.5, 0.5);
+    }
     invalidateStatic();
 }
 

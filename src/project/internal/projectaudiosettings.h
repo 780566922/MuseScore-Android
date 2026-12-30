@@ -74,6 +74,7 @@ public:
     void setAudioClip(const AudioClipInfo& clip) override;
     muse::ByteArray audioClipData() const override;
     void setAudioClipData(const muse::ByteArray& data) override;
+    void setAudioClipAndData(const AudioClipInfo& clip, const muse::ByteArray& data) override;
     const muse::audio::AudioOutputParams& audioClipOutputParams() const override;
     void setAudioClipOutputParams(const muse::audio::AudioOutputParams& params, bool notifySettingsChanged = true) override;
     muse::async::Notification audioClipChanged() const override;

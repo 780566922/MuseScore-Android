@@ -101,20 +101,16 @@ private:
     QTimer* m_checkTimeout = nullptr;
     QTimer* m_downloadTimeout = nullptr;
     QFile* m_downloadFile = nullptr;
-    QTimer* m_retryTimer = nullptr;
 
     QString m_state = "idle";
     QString m_latestVersion;
     QString m_latestTag;
     QString m_releaseNotes;
     QString m_errorMessage;
-    QString m_currentDownloadUrl;
     QString m_downloadPath;
     double m_progress = 0.0;
     bool m_hasUpdate = false;
     bool m_silentCheck = false;
-    bool m_pendingSilentCheck = false;
-    bool m_pendingRetry = false;
     int m_downloadReceived = 0;
     qint64 m_downloadTotal = 0;
     int m_mirrorIndex = 0;

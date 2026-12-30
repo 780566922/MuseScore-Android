@@ -180,8 +180,7 @@ Ret ConverterController::convertFile(const muse::io::path_t& in, const muse::io:
         project::AudioClipInfo clip;
         clip.fileName = io::filename(audioClipPath).toString();
 
-        notationProject->audioSettings()->setAudioClip(clip);
-        notationProject->audioSettings()->setAudioClipData(audioData.val);
+        notationProject->audioSettings()->setAudioClipAndData(clip, audioData.val);
     }
 
     if (transposeOptions.has_value()) {

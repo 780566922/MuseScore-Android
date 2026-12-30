@@ -479,12 +479,12 @@ void AndroidUpdater::startDownloadAttempt()
     }
 
     const QString mirror = m_mirrors.at(m_mirrorIndex);
-    m_currentDownloadUrl = mirror.isEmpty() ? m_selectedAsset.url : mirror + m_selectedAsset.url;
+    const QString downloadUrl = mirror.isEmpty() ? m_selectedAsset.url : mirror + m_selectedAsset.url;
     m_downloadReceived = 0;
     m_progress = 0.0;
     emit progressChanged();
 
-    QNetworkRequest req{QUrl(m_currentDownloadUrl)};
+    QNetworkRequest req{QUrl(downloadUrl)};
     req.setRawHeader("User-Agent", QStringLiteral("MuseScore-Android/%1").arg(currentVersion()).toLatin1());
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
