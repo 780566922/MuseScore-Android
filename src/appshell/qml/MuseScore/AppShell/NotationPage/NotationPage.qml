@@ -94,8 +94,22 @@ DockPage {
 
     readonly property int horizontalPanelMinHeight: 100
     readonly property int horizontalPanelMaxHeight: 520
+    readonly property int audioPanelDefaultHeight: 160
     readonly property int audioPanelCollapsedHeight: 40
+    readonly property int audioPanelMinExpandedHeight: 120
+    //! NOTE: allow the waveform to grow tall on Android as well, so quiet or
+    //! dense clips can be inspected clearly without hiding the whole score.
+    readonly property int audioPanelMaxHeight: Qt.platform.os === "android"
+                                              ? Math.max(320, Math.min(root.horizontalPanelMaxHeight, Math.round(root.height * 0.55)))
+                                              : root.horizontalPanelMaxHeight
     property bool audioPanelCollapsed: false
+    property int audioPanelExpandedHeight: root.audioPanelDefaultHeight
+    property int audioPanelHeightDragStart: root.audioPanelDefaultHeight
+
+    function applyAudioPanelHeight() {
+        const targetHeight = root.audioPanelCollapsed ? root.audioPanelCollapsedHeight : root.audioPanelExpandedHeight
+        audioPanel.resize(audioPanel.width, targetHeight)
+    }
 
     readonly property int panelMinDimension: 10
     readonly property int panelMaxDimension: 7500 //! NOTE: Value found experimentally - see issue #27770
@@ -605,13 +619,13 @@ DockPage {
             objectName: root.pageModel.audioPanelName()
             title: qsTrc("appshell", "伴奏")
 
-            height: 160
-            minimumHeight: root.audioPanelCollapsed ? root.audioPanelCollapsedHeight : root.horizontalPanelMinHeight
-            //! NOTE: on a tablet the waveform must not grow over the score when
-            //! another bottom panel (e.g. the drumset tools) opens.
-            maximumHeight: root.audioPanelCollapsed
-                           ? root.audioPanelCollapsedHeight
-                           : (Qt.platform.os === "android" ? 240 : root.horizontalPanelMaxHeight)
+            height: root.audioPanelExpandedHeight
+            //! NOTE: keep the constraints fixed while folding/unfolding; only the
+            //! requested height changes. Toggling the minimum/maximum at the same
+            //! time as resize raced the dock layout and occasionally left the
+            //! panel at the wrong height when switching quickly.
+            minimumHeight: root.audioPanelCollapsedHeight
+            maximumHeight: root.audioPanelMaxHeight
 
             minimumWidth: root.panelMinDimension
             maximumWidth: root.panelMaxDimension
@@ -643,10 +657,39 @@ DockPage {
 
                 onCollapsedChanged: {
                     root.audioPanelCollapsed = collapsed
-                    const targetHeight = collapsed ? root.audioPanelCollapsedHeight : 160
-                    Qt.callLater(function() {
-                        audioPanel.resize(audioPanel.width, targetHeight)
-                    })
+                    root.applyAudioPanelHeight()
+                }
+
+                onHeightResizeStarted: {
+                    root.audioPanelHeightDragStart = root.audioPanelExpandedHeight
+                }
+
+                onHeightResizeRequested: function(deltaY) {
+                    if (root.audioPanelCollapsed) {
+                        return
+                    }
+
+                    const targetHeight = Math.round(Math.max(root.audioPanelMinExpandedHeight,
+                                                             Math.min(root.audioPanelMaxHeight,
+                                                                      root.audioPanelHeightDragStart + deltaY)))
+                    if (targetHeight === root.audioPanelExpandedHeight) {
+                        return
+                    }
+
+                    root.audioPanelExpandedHeight = targetHeight
+                    root.applyAudioPanelHeight()
+                }
+
+                Connections {
+                    target: audioPanel
+
+                    function onPanelShown() {
+                        //! NOTE: opening the panel through the top toolbar must always
+                        //! present the waveform (not a previously collapsed strip), and
+                        //! restore the height chosen by the user.
+                        audioPanelContent.collapsed = false
+                        root.applyAudioPanelHeight()
+                    }
                 }
             }
         }

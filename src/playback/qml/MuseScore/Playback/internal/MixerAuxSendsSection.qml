@@ -59,7 +59,9 @@ MixerPanelSection {
                 required property AuxSendItem modelData
                 required property int index
 
-                anchors.horizontalCenter: parent.horizontalCenter
+                //! NOTE: the delegate is torn down after its parent is cleared
+                //! when the mixer tab is hidden; don't dereference a null parent.
+                anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
 
                 auxSendItemModel: modelData
 

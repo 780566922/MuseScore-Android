@@ -34,15 +34,12 @@ Item {
     //! slim bar with a button to bring it back.
     property bool collapsed: false
 
-    anchors.fill: parent
+    //! NOTE The dock separator is hard to grab on a touch screen, so the
+    //! waveform exposes its own height drag grip at the top edge.
+    signal heightResizeStarted()
+    signal heightResizeRequested(real deltaY)
 
-    //! NOTE Reopening the panel always shows the waveform again, even if it was
-    //! collapsed before the panel was closed.
-    onVisibleChanged: {
-        if (visible) {
-            collapsed = false
-        }
-    }
+    anchors.fill: parent
 
     AudioClipTrackView {
         id: track
@@ -122,6 +119,69 @@ Item {
             anchors.centerIn: parent
             text: qsTrc("notation", "双指缩放 · 长按波形拖动调整位置")
             color: ui.theme.fontPrimaryColor
+        }
+    }
+
+    //! NOTE Touch-friendly height grip: drag up to make the waveform taller, drag
+    //! down to return it to a more compact strip.
+    Rectangle {
+        id: heightGrip
+
+        z: 25
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 3
+
+        width: heightGripLabel.implicitWidth + 20
+        height: 26
+        radius: 13
+
+        visible: track.hasClip && !root.collapsed
+
+        color: ui.theme.backgroundPrimaryColor
+        opacity: 0.88
+        border.width: 1
+        border.color: ui.theme.strokeColor
+
+        StyledTextLabel {
+            id: heightGripLabel
+
+            anchors.centerIn: parent
+            text: qsTrc("notation", "拖动调整高度")
+            color: ui.theme.fontPrimaryColor
+        }
+
+        MouseArea {
+            id: heightGripMouse
+
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+            cursorShape: Qt.SizeVerCursor
+
+            property real pressSceneY: 0
+
+            onPressed: function(mouse) {
+                pressSceneY = mapToItem(null, mouse.x, mouse.y).y
+                heightGrip.opacity = 1.0
+                root.heightResizeStarted()
+            }
+
+            onPositionChanged: function(mouse) {
+                if (!pressed) {
+                    return
+                }
+                const sceneY = mapToItem(null, mouse.x, mouse.y).y
+                root.heightResizeRequested(pressSceneY - sceneY)
+            }
+
+            onReleased: {
+                heightGrip.opacity = 0.88
+            }
+
+            onCanceled: {
+                heightGrip.opacity = 0.88
+            }
         }
     }
 
