@@ -24,6 +24,7 @@
 #include <QPainterPath>
 #include <QQuickPaintedItem>
 #include <QTimer>
+#include <QTouchEvent>
 #include <qqmlintegration.h>
 
 #include "async/asyncable.h"
@@ -34,6 +35,7 @@
 #include "context/iglobalcontext.h"
 
 #include "notation/iaudioclipwaveprovider.h"
+#include "playback/iplaybackcontroller.h"
 #include "notation/inotation_fwd.h"
 
 namespace mu::notation {
@@ -81,6 +83,7 @@ class AudioClipTrackView : public QQuickPaintedItem, public muse::Contextable, p
 
     muse::ContextInject<IAudioClipWaveProvider> waveProvider = { this };
     muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<playback::IPlaybackController> playbackController = { this };
     muse::ContextInject<muse::actions::IActionsDispatcher> actionsDispatcher = { this };
 
 public:
@@ -114,6 +117,11 @@ public:
     Q_INVOKABLE void zoomOut();
     Q_INVOKABLE void zoomToFit();
 
+    //! NOTE Pinching on a touch screen zooms the track about the point between
+    //! the two fingers; one finger pans or picks the playhead, and holding it
+    //! still picks the clip up.
+    Q_INVOKABLE void pinchZoom(qreal x, qreal factor);
+
     Q_INVOKABLE void removeClip();
 
 signals:
@@ -125,6 +133,7 @@ protected:
     void componentComplete() override;
 
     bool event(QEvent* event) override;
+    void touchEvent(QTouchEvent* event) override;
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
     void wheelEvent(QWheelEvent* event) override;
 
@@ -180,6 +189,8 @@ private:
     void updatePlaybackCursorInterpolated();
     void syncPlaybackTick();
     void ensurePlaybackTickVisible(int tick);
+    void beginMoveClip(double pressX);
+    void onLongPress();
 
     //! Where the score is played from is moved to the tick asked for, which is
     //! how a place picked out on the track becomes the place play starts at.
@@ -216,6 +227,17 @@ private:
     //! and the track is laid out by tick, so following it costs no more than
     //! taking the tick under the pointer now and taking the one it was over then.
     double m_dragStartX = 0.0;
+    double m_pressX = 0.0;
+    double m_pressY = 0.0;
+    bool m_pointerPressed = false;
+    QTimer m_longPressTimer;
+    //! NOTE On a touch screen the first finger drives pan/seek/long-press, and
+    //! a second finger turns the gesture into a pinch. Tracked here rather than
+    //! in QML so that a single finger is never swallowed by a pinch overlay.
+    bool m_touchDown = false;
+    bool m_touchPinch = false;
+    bool m_touchSuppressed = false;
+    double m_pinchPrevDistance = 0.0;
     int m_dragStartViewFromTick = 0;
     int m_dragAnchorTick = 0;
     int m_dragDeltaTicks = 0;

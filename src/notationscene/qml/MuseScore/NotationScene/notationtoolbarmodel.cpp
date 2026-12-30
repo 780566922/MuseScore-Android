@@ -48,6 +48,15 @@ void NotationToolBarModel::load()
         items << item;
     }
 
+    //! NOTE A direct way to bring an accompaniment into the score from the top
+    //! bar, next to the parts and mixer buttons. The file menu still has it too.
+    ToolBarItem* attachAudioItem = makeItem("attach-audio-clip", muse::TranslatableString("notation", "导入伴奏"));
+    if (attachAudioItem) {
+        attachAudioItem->setShowTitle(true);
+        attachAudioItem->setIsTitleBold(true);
+        items << attachAudioItem;
+    }
+
     setItems(items);
 
     context()->currentMasterNotationChanged().onNotify(this, [this]() {

@@ -63,6 +63,7 @@ AudioClipTrackView::AudioClipTrackView(QQuickItem* parent)
 {
     setAcceptedMouseButtons(Qt::LeftButton);
     setAcceptHoverEvents(true);
+    setAcceptTouchEvents(true);
     setFillColor(Qt::transparent);
 
 #ifdef Q_OS_ANDROID
@@ -71,6 +72,12 @@ AudioClipTrackView::AudioClipTrackView(QQuickItem* parent)
     m_playbackCursorTimer.setInterval(23); // ~43 fps, as the score's own cursor
 #endif
     connect(&m_playbackCursorTimer, &QTimer::timeout, this, &AudioClipTrackView::updatePlaybackCursorInterpolated);
+
+    //! NOTE Touch has no Alt key: holding a finger down on the clip for a
+    //! moment puts it into the same move mode as Alt-dragging with a mouse.
+    m_longPressTimer.setSingleShot(true);
+    m_longPressTimer.setInterval(550);
+    connect(&m_longPressTimer, &QTimer::timeout, this, &AudioClipTrackView::onLongPress);
 }
 
 void AudioClipTrackView::componentComplete()
@@ -316,6 +323,44 @@ void AudioClipTrackView::zoomOut()
 void AudioClipTrackView::zoomToFit()
 {
     setViewRange(m_contentFromTick, m_contentToTick);
+}
+
+void AudioClipTrackView::pinchZoom(qreal x, qreal factor)
+{
+    if (!m_wave.isValid() || width() <= 0.0 || factor <= 0.0) {
+        return;
+    }
+
+    m_followPlayback = false;
+    zoomAt(std::clamp(double(x), 0.0, double(width())), double(factor));
+}
+
+void AudioClipTrackView::beginMoveClip(double pressX)
+{
+    m_dragMode = DragMode::MoveClip;
+    m_dragAnchorTick = int(std::lround(tickForX(pressX)));
+    m_dragDeltaTicks = 0;
+    m_followPlayback = false;
+    setCursor(Qt::ClosedHandCursor);
+    invalidateStatic();
+    update();
+}
+
+void AudioClipTrackView::onLongPress()
+{
+    if (!m_pointerPressed || m_dragMode != DragMode::None || !m_wave.isValid()) {
+        return;
+    }
+
+    //! NOTE Only a press on the clip itself picks it up; holding a finger on the
+    //! empty part of the track does nothing.
+    const double clipFromX = xForTick(m_wave.startTick);
+    const double clipToX = xForTick(m_wave.endTick);
+    if (m_pressX < clipFromX - 12.0 || m_pressX > clipToX + 12.0) {
+        return;
+    }
+
+    beginMoveClip(m_pressX);
 }
 
 void AudioClipTrackView::envelopeBetween(int firstTick, int lastTick, float& peak, float& trough, float& rms) const
@@ -709,20 +754,25 @@ void AudioClipTrackView::mousePressEvent(QMouseEvent* event)
         return;
     }
 
-    //! NOTE Moving the clip is the one gesture here that changes the score, so it
-    //! is the one that asks to be meant: it takes Alt (Option) held down. A drag
-    //! with nothing held down slides the view over the score, which is how the
-    //! track is moved along once it has been zoomed into.
+    //! NOTE Moving the clip is the one gesture here that changes the score, so
+    //! it has to be meant: with a mouse it takes Alt (Option) held down, and on
+    //! a touch screen it takes holding the finger still on the track for a
+    //! moment. A drag with nothing held down slides the view over the score,
+    //! which is how the track is moved along once it has been zoomed into; the
+    //! pan only starts once the pointer has actually moved, so that a held
+    //! finger is not mistaken for a drag.
+    m_pointerPressed = true;
+    m_pressX = event->position().x();
+    m_pressY = event->position().y();
+    m_dragStartX = m_pressX;
+    m_dragStartViewFromTick = m_viewFromTick;
+    m_dragDeltaTicks = 0;
+    m_dragMode = DragMode::None;
+
     if (m_wave.isValid() && event->modifiers().testFlag(Qt::AltModifier)) {
-        m_dragMode = DragMode::MoveClip;
-        m_dragAnchorTick = int(std::lround(tickForX(event->position().x())));
-        m_dragDeltaTicks = 0;
-    } else {
-        m_dragMode = DragMode::PanView;
-        m_dragStartX = event->position().x();
-        m_dragStartViewFromTick = m_viewFromTick;
-        m_followPlayback = false;
-        setCursor(Qt::ClosedHandCursor);
+        beginMoveClip(m_pressX);
+    } else if (m_wave.isValid()) {
+        m_longPressTimer.start();
     }
 
     setKeepMouseGrab(true);
@@ -734,9 +784,23 @@ void AudioClipTrackView::mousePressEvent(QMouseEvent* event)
 
 void AudioClipTrackView::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_dragMode == DragMode::None) {
+    if (!m_pointerPressed) {
         QQuickPaintedItem::mouseMoveEvent(event);
         return;
+    }
+
+    if (m_dragMode == DragMode::None) {
+        const double dx = event->position().x() - m_pressX;
+        const double dy = event->position().y() - m_pressY;
+        if (std::hypot(dx, dy) <= 8.0) {
+            event->accept();
+            return;
+        }
+
+        m_longPressTimer.stop();
+        m_dragMode = DragMode::PanView;
+        m_followPlayback = false;
+        setCursor(Qt::ClosedHandCursor);
     }
 
     if (m_dragMode == DragMode::MoveClip) {
@@ -767,18 +831,31 @@ void AudioClipTrackView::mouseMoveEvent(QMouseEvent* event)
 
 void AudioClipTrackView::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (m_dragMode == DragMode::None) {
+    m_longPressTimer.stop();
+    const bool wasPressed = m_pointerPressed;
+    m_pointerPressed = false;
+
+    if (!wasPressed || m_dragMode == DragMode::None) {
+        m_dragMode = DragMode::None;
+        m_dragDeltaTicks = 0;
+        setKeepMouseGrab(false);
+        setCursor(Qt::ArrowCursor);
+        invalidateStatic();
+        update();
+
+        //! NOTE A press that never turned into a drag is a tap, and a tap on
+        //! the track picks out where the score is to be played from.
+        if (wasPressed && event->button() == Qt::LeftButton && m_wave.isValid()) {
+            seekToTick(int(std::lround(tickForX(event->position().x()))));
+            event->accept();
+            return;
+        }
+
         QQuickPaintedItem::mouseReleaseEvent(event);
         return;
     }
 
     const bool movedClip = m_dragMode == DragMode::MoveClip;
-
-    //! NOTE A drag that went nowhere is a click, and a click on the track picks
-    //! out where the score is to be played from, which is the whole point of
-    //! being able to point at a stretch of the audio and say "from here".
-    const bool pickedAPlace = m_dragMode == DragMode::PanView
-                              && std::abs(event->position().x() - m_dragStartX) <= 3.0;
 
     const int tick = m_wave.startTick + m_dragDeltaTicks;
 
@@ -793,13 +870,204 @@ void AudioClipTrackView::mouseReleaseEvent(QMouseEvent* event)
     //! PlaybackCommandsController::moveAudioClip.
     if (movedClip && actionsDispatcher()) {
         actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(tick));
-    } else if (pickedAPlace) {
-        seekToTick(int(std::lround(tickForX(event->position().x()))));
     }
 
     update();
 
     event->accept();
+}
+
+void AudioClipTrackView::touchEvent(QTouchEvent* event)
+{
+    if (event->type() == QEvent::TouchCancel) {
+        m_longPressTimer.stop();
+        m_pointerPressed = false;
+        m_touchDown = false;
+        m_touchPinch = false;
+        m_touchSuppressed = false;
+        m_pinchPrevDistance = 0.0;
+        m_dragMode = DragMode::None;
+        m_dragDeltaTicks = 0;
+        setCursor(Qt::ArrowCursor);
+        invalidateStatic();
+        update();
+        event->accept();
+        return;
+    }
+
+    if (!m_wave.isValid()) {
+        QQuickPaintedItem::touchEvent(event);
+        return;
+    }
+
+    const QList<QEventPoint>& points = event->points();
+    QPointF active[2];
+    int activeCount = 0;
+    QPointF releasedPos;
+    bool hasReleased = false;
+
+    for (const QEventPoint& point : points) {
+        if (point.state() == QEventPoint::Released) {
+            hasReleased = true;
+            releasedPos = point.position();
+        } else if (activeCount < 2) {
+            active[activeCount++] = point.position();
+        }
+    }
+
+    const bool begin = event->type() == QEvent::TouchBegin;
+
+    //! NOTE Two fingers zoom the track about the point between them.
+    if (activeCount >= 2) {
+        if (m_touchDown) {
+            //! NOTE A second finger landing during a drag turns the gesture into
+            //! a pinch, so the drag is dropped rather than committed half way.
+            m_longPressTimer.stop();
+            m_pointerPressed = false;
+            m_touchDown = false;
+            m_dragMode = DragMode::None;
+            m_dragDeltaTicks = 0;
+            invalidateStatic();
+            update();
+        }
+
+        m_touchSuppressed = false;
+        m_touchPinch = true;
+
+        const QPointF a = active[0];
+        const QPointF b = active[1];
+        const double distance = std::hypot(b.x() - a.x(), b.y() - a.y());
+        const double centerX = (a.x() + b.x()) / 2.0;
+
+        if (!begin && m_pinchPrevDistance > 1.0 && distance > 1.0) {
+            const double factor = distance / m_pinchPrevDistance;
+            if (std::abs(factor - 1.0) > 0.0005) {
+                pinchZoom(centerX, factor);
+            }
+        }
+
+        m_pinchPrevDistance = distance;
+
+        event->accept();
+        return;
+    }
+
+    if (m_touchPinch) {
+        m_pinchPrevDistance = 0.0;
+        m_touchPinch = false;
+        //! NOTE When one of the two fingers lifts first, the remaining finger is
+        //! not allowed to start dragging or seeking - wait until it lifts too.
+        m_touchSuppressed = activeCount > 0;
+
+        event->accept();
+        return;
+    }
+
+    if (m_touchSuppressed) {
+        if (activeCount == 0) {
+            m_touchSuppressed = false;
+        }
+
+        event->accept();
+        return;
+    }
+
+    if (activeCount == 0) {
+        if (!m_touchDown) {
+            event->accept();
+            return;
+        }
+
+        m_touchDown = false;
+        m_pointerPressed = false;
+        m_longPressTimer.stop();
+
+        const bool movedClip = m_dragMode == DragMode::MoveClip;
+        const int movedBy = m_dragDeltaTicks;
+        const double releaseX = hasReleased ? releasedPos.x() : m_pressX;
+        const int tick = m_wave.startTick + movedBy;
+
+        m_dragMode = DragMode::None;
+        m_dragDeltaTicks = 0;
+        setCursor(Qt::ArrowCursor);
+        invalidateStatic();
+        update();
+
+        if (movedClip) {
+            if (movedBy != 0 && actionsDispatcher()) {
+                actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(tick));
+            }
+        } else if (hasReleased) {
+            //! NOTE A press that never turned into a drag is a tap, and a tap on
+            //! the track picks out where the score is to be played from.
+            seekToTick(int(std::lround(tickForX(releaseX))));
+        }
+
+        event->accept();
+        return;
+    }
+
+    //! NOTE One finger down: hold still for a moment to pick up the clip, drag
+    //! to slide the view, or tap to move the playhead.
+    const QPointF pos = active[0];
+
+    if (begin) {
+        m_touchDown = true;
+        m_touchPinch = false;
+        m_touchSuppressed = false;
+        m_pinchPrevDistance = 0.0;
+        m_pointerPressed = true;
+        m_pressX = pos.x();
+        m_pressY = pos.y();
+        m_dragStartX = pos.x();
+        m_dragStartViewFromTick = m_viewFromTick;
+        m_dragDeltaTicks = 0;
+        m_dragMode = DragMode::None;
+        m_longPressTimer.start();
+        invalidateStatic();
+        update();
+
+        event->accept();
+        return;
+    }
+
+    if (!m_touchDown) {
+        event->accept();
+        return;
+    }
+
+    if (m_dragMode == DragMode::None) {
+        const double dx = pos.x() - m_pressX;
+        const double dy = pos.y() - m_pressY;
+        if (std::hypot(dx, dy) <= 8.0) {
+            event->accept();
+            return;
+        }
+
+        m_longPressTimer.stop();
+        m_dragMode = DragMode::PanView;
+        m_followPlayback = false;
+        setCursor(Qt::ClosedHandCursor);
+    }
+
+    if (m_dragMode == DragMode::MoveClip) {
+        const int delta = int(std::lround(tickForX(pos.x()))) - m_dragAnchorTick;
+        if (delta != m_dragDeltaTicks) {
+            m_dragDeltaTicks = delta;
+            invalidateStatic();
+            update();
+        }
+    } else {
+        const double deltaTicks = (m_dragStartX - pos.x()) * ticksPerPixel();
+        const int span = m_viewToTick - m_viewFromTick;
+        const int from = int(std::lround(double(m_dragStartViewFromTick) + deltaTicks));
+
+        setViewRange(from, from + span);
+        update();
+    }
+
+    event->accept();
+    return;
 }
 
 void AudioClipTrackView::mouseDoubleClickEvent(QMouseEvent* event)
@@ -933,25 +1201,15 @@ void AudioClipTrackView::syncPlaybackTick()
 
 void AudioClipTrackView::seekToTick(int tick)
 {
-    const INotationPtr notation = globalContext() ? globalContext()->currentNotation() : nullptr;
-    const INotationPlaybackPtr playback = notation && notation->masterNotation()
-                                          ? notation->masterNotation()->playback()
-                                          : nullptr;
-
-    //! NOTE The track is laid out by the tick the score is written in, but where
-    //! playing is moved to is a time, and repeats mean the two are not the same
-    //! sum: the score's own playback model is asked to take one into the other.
-    if (playback) {
-        const muse::RetVal<muse::midi::tick_t> playedTick = playback->playPositionTickByRawTick(tick);
-        const double secs = playedTick.ret ? double(playback->playedTickToSec(playedTick.val)) : 0.0;
+    //! NOTE Repeats mean the raw tick drawn here is not the tick the score is
+    //! played at, so the playback controller is asked to make the conversion and
+    //! move the player to it.
+    if (playbackController()) {
+        playbackController()->seekRawTick(tick);
 
         m_playbackTick = tick;
         m_followPlayback = true;
         update();
-
-        if (actionsDispatcher()) {
-            actionsDispatcher()->dispatch("seek-to", muse::actions::ActionData::make_arg1<double>(secs));
-        }
     }
 }
 

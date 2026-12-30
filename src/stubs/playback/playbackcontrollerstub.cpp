@@ -137,6 +137,10 @@ void PlaybackControllerStub::seekBeat(int, int, bool)
 {
 }
 
+void PlaybackControllerStub::seekRawTick(const muse::midi::tick_t, bool)
+{
+}
+
 bool PlaybackControllerStub::actionChecked(const ActionCode&) const
 {
     return false;

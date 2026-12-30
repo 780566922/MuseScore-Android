@@ -29,12 +29,18 @@ Item {
     property NavigationSection navigationSection: null
     property int contentNavigationPanelOrderStart: 1
 
+    //! NOTE Folding the waveform away does not touch the clip: the music keeps
+    //! playing, only the track is out of the way. The panel is shrunk down to a
+    //! slim bar with a button to bring it back.
+    property bool collapsed: false
+
     anchors.fill: parent
 
     AudioClipTrackView {
         id: track
 
         anchors.fill: parent
+        visible: !root.collapsed
 
         backgroundColor: ui.theme.backgroundPrimaryColor
         clipColor: ui.theme.accentColor
@@ -48,9 +54,37 @@ Item {
 
     StyledTextLabel {
         anchors.centerIn: parent
-        visible: !track.hasClip
+        visible: !root.collapsed && !track.hasClip
         text: qsTrc("notation", "No audio. Drag an audio file onto the score to attach one.")
         color: ui.theme.fontPrimaryColor
+    }
+
+    //! NOTE The collapsed strip: the music is still there, so keep a clear way
+    //! to unfold the waveform again.
+    Rectangle {
+        id: collapsedBar
+
+        anchors.fill: parent
+        visible: root.collapsed
+        color: ui.theme.backgroundPrimaryColor
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                root.collapsed = false
+            }
+        }
+
+        FlatButton {
+            anchors.centerIn: parent
+            icon: IconCode.ARROW_UP
+            iconFont: ui.theme.toolbarIconsFont
+            text: qsTrc("notation", "展开伴奏波形")
+            transparent: true
+            onClicked: {
+                root.collapsed = false
+            }
+        }
     }
 
     //! NOTE Zooming is done with the wheel, or by pinching on a trackpad, but a
@@ -61,11 +95,12 @@ Item {
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: 4
+        anchors.rightMargin: 24
 
         width: zoomControlsRow.implicitWidth + 8
         height: 28
 
-        visible: track.hasClip
+        visible: track.hasClip && !root.collapsed
 
         color: ui.theme.backgroundPrimaryColor
         opacity: 0.85
@@ -76,6 +111,22 @@ Item {
 
             anchors.centerIn: parent
             spacing: 2
+
+            FlatButton {
+                icon: IconCode.ARROW_DOWN
+                iconFont: ui.theme.toolbarIconsFont
+
+                width: height
+                height: 24
+                transparent: true
+
+                toolTipTitle: qsTrc("notation", "收起波形条（音乐继续播放）")
+                accessible.name: qsTrc("notation", "收起波形条")
+
+                onClicked: {
+                    root.collapsed = true
+                }
+            }
 
             FlatButton {
                 icon: IconCode.ZOOM_OUT
@@ -135,6 +186,7 @@ Item {
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
+        enabled: !root.collapsed
 
         onClicked: function(mouse) {
             if (!track.hasClip) {

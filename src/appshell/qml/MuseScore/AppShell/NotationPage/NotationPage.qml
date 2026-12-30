@@ -94,6 +94,8 @@ DockPage {
 
     readonly property int horizontalPanelMinHeight: 100
     readonly property int horizontalPanelMaxHeight: 520
+    readonly property int audioPanelCollapsedHeight: 40
+    property bool audioPanelCollapsed: false
 
     readonly property int panelMinDimension: 10
     readonly property int panelMaxDimension: 7500 //! NOTE: Value found experimentally - see issue #27770
@@ -593,10 +595,12 @@ DockPage {
             title: qsTrc("appshell", "Audio")
 
             height: 160
-            minimumHeight: root.horizontalPanelMinHeight
+            minimumHeight: root.audioPanelCollapsed ? root.audioPanelCollapsedHeight : root.horizontalPanelMinHeight
             //! NOTE: on a tablet the waveform must not grow over the score when
             //! another bottom panel (e.g. the drumset tools) opens.
-            maximumHeight: Qt.platform.os === "android" ? 240 : root.horizontalPanelMaxHeight
+            maximumHeight: root.audioPanelCollapsed
+                           ? root.audioPanelCollapsedHeight
+                           : (Qt.platform.os === "android" ? 240 : root.horizontalPanelMaxHeight)
 
             minimumWidth: root.panelMinDimension
             maximumWidth: root.panelMaxDimension
@@ -617,8 +621,22 @@ DockPage {
             navigationSection: root.navigationPanelSec(audioPanel.location)
 
             AudioClipPanel {
+                id: audioPanelContent
+
                 navigationSection: audioPanel.navigationSection
                 contentNavigationPanelOrderStart: audioPanel.contentNavigationPanelOrderStart
+
+                Component.onCompleted: {
+                    root.audioPanelCollapsed = collapsed
+                }
+
+                onCollapsedChanged: {
+                    root.audioPanelCollapsed = collapsed
+                    const targetHeight = collapsed ? root.audioPanelCollapsedHeight : 160
+                    Qt.callLater(function() {
+                        audioPanel.resize(audioPanel.width, targetHeight)
+                    })
+                }
             }
         }
     ]
