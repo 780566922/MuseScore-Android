@@ -21,6 +21,11 @@
  */
 #include "exportprojectscenario.h"
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QStandardPaths>
+#endif
+
 #include "project/types/filecategory.h"
 
 #include "global/io/fileinfo.h"
@@ -34,6 +39,14 @@ using namespace muse;
 using namespace muse::io;
 using namespace mu::project;
 using namespace mu::notation;
+
+#ifdef Q_OS_ANDROID
+static bool isAndroidSafStagedPath(const io::path_t& path)
+{
+    static const QString stagingDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/saf_staging/";
+    return path.toQString().startsWith(stagingDir);
+}
+#endif
 
 std::vector<INotationWriter::UnitType> ExportProjectScenario::supportedUnitTypes(const ExportType& exportType) const
 {
@@ -90,9 +103,47 @@ RetVal<muse::io::path_t> ExportProjectScenario::askExportPath(const INotationPtr
     }
 
     RetVal<muse::io::path_t> exportPath;
+#ifdef Q_OS_ANDROID
+    // Android: exports go straight into the public system Downloads folder so
+    // the user does not have to walk through the SAF picker for every file.
+    // QStandardPaths::DownloadLocation points at the app-private external dir
+    // on Android 10+, so ask the platform for the shared public directory.
+    QString downloads;
+    {
+        QJniObject dir = QJniObject::callStaticObjectMethod(
+            "android/os/Environment", "getExternalStoragePublicDirectory",
+            "(Ljava/lang/String;)Ljava/io/File;",
+            QJniObject::fromString("Download").object<jstring>());
+        if (dir.isValid()) {
+            downloads = dir.callObjectMethod("getAbsolutePath", "()Ljava/lang/String;").toString();
+        }
+    }
+    if (downloads.isEmpty()) {
+        downloads = globalConfiguration()->downloadsPath().toQString();
+    }
+    if (downloads.isEmpty()) {
+        exportPath.ret = false;
+        return exportPath;
+    }
+    muse::io::path_t base = io::dirpath(downloads + "/" + io::filename(defaultPath))
+                            + "/" + io::filename(defaultPath);
+    muse::io::path_t candidate = base;
+    const std::string baseDir = io::dirpath(base).toStdString();
+    const std::string baseStem = io::completeBasename(base).toStdString();
+    const std::string baseSuffix = io::suffix(base);
+    int counter = 1;
+    while (fileSystem()->exists(candidate)) {
+        candidate = io::path_t(baseDir + "/" + baseStem + " (" + std::to_string(counter) + ")." + baseSuffix);
+        ++counter;
+    }
+    exportPath.val = candidate;
+    exportPath.ret = true;
+    LOGI() << "ANDROID export destination:" << exportPath.val.toQString();
+#else
     exportPath.val = interactive()->selectSavingFileSync(muse::trc("project/export", "Export"), defaultPath,
                                                          exportType.filter(), isCreatingOnlyOneFile);
     exportPath.ret = !exportPath.val.empty();
+#endif
 
     return exportPath;
 }
@@ -210,7 +261,7 @@ bool ExportProjectScenario::exportScores(notation::INotationPtrList notations, c
                     return false;
                 }
 #ifdef Q_OS_ANDROID
-                if (!isCreatingOnlyOneFile) {
+                if (!isCreatingOnlyOneFile && isAndroidSafStagedPath(definitivePath)) {
                     androidMultiFileOutputs.push_back(definitivePath);
                 }
 #endif
@@ -234,7 +285,7 @@ bool ExportProjectScenario::exportScores(notation::INotationPtrList notations, c
                 return false;
             }
 #ifdef Q_OS_ANDROID
-            if (!isCreatingOnlyOneFile) {
+            if (!isCreatingOnlyOneFile && isAndroidSafStagedPath(definitivePath)) {
                 androidMultiFileOutputs.push_back(definitivePath);
             }
 #endif
@@ -255,14 +306,16 @@ bool ExportProjectScenario::exportScores(notation::INotationPtrList notations, c
 
 #ifdef Q_OS_ANDROID
     if (isCreatingOnlyOneFile) {
-        Ret safRet = interactive()->commitAndroidSafSave(destinationPath);
-        if (!safRet) {
-            LOGE() << "Android SAF export write-back failed:" << safRet.toString();
-            return false;
+        if (isAndroidSafStagedPath(destinationPath)) {
+            Ret safRet = interactive()->commitAndroidSafSave(destinationPath);
+            if (!safRet) {
+                LOGE() << "Android SAF export write-back failed:" << safRet.toString();
+                return false;
+            }
+            // The staging copy was only needed for writing; drop it so large audio
+            // exports do not pile up in app-private storage.
+            fileSystem()->remove(destinationPath);
         }
-        // The staging copy was only needed for writing; drop it so large audio
-        // exports do not pile up in app-private storage.
-        fileSystem()->remove(destinationPath);
     } else if (!androidMultiFileOutputs.empty()) {
         Ret safRet = interactive()->commitAndroidSafSaveMulti(androidMultiFileOutputs, destinationPath);
         if (!safRet) {

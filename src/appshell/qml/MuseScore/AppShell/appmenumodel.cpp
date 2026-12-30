@@ -317,10 +317,16 @@ MenuItem* AppMenuModel::makeViewMenu()
 
     MenuItemList viewItems {
 #ifndef Q_OS_MAC
+        #ifndef Q_OS_ANDROID
         makeMenuItem("fullscreen"),
+        #endif
 #endif
         makeMenuItem("toggle-palettes"),
+        #ifndef Q_OS_ANDROID
+        // The legacy QWidget master palette has no touch-accessible close button
+        // on Android and covers the whole score, so leave it out on mobile.
         makeMenuItem("masterpalette"),
+        #endif
         makeMenuItem("toggle-instruments"),
         makeMenuItem("inspector"),
         makeMenuItem("toggle-selection-filter"),

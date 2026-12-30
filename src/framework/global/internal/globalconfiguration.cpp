@@ -27,6 +27,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QCoreApplication>
+#include <QDirIterator>
 
 #include "settings.h"
 
@@ -143,6 +144,30 @@ QString GlobalConfiguration::resolveAppDataPath() const
             } else {
                 LOGE() << "Failed to extract translation " << fi.fileName();
             }
+        }
+    }
+
+    // Extract the bundled score templates once (templatesPath() points at
+    // appDataPath()/templates).
+    {
+        const QString templatesDirPath = dir.absoluteFilePath("templates");
+        if (!QFile::exists(templatesDirPath + "/categories.json")) {
+            const QString resPrefix = ":/android_templates/";
+            QDirIterator it(":/android_templates", QDir::Files, QDirIterator::Subdirectories);
+            int extracted = 0;
+            while (it.hasNext()) {
+                const QString srcPath = it.next();
+                const QString relPath = srcPath.mid(resPrefix.length());
+                const QString dstPath = templatesDirPath + "/" + relPath;
+                QDir().mkpath(QFileInfo(dstPath).absolutePath());
+                QFile::remove(dstPath);
+                if (QFile::copy(srcPath, dstPath)) {
+                    ++extracted;
+                } else {
+                    LOGE() << "Failed to extract template " << relPath;
+                }
+            }
+            LOGI() << "Extracted Android templates: " << extracted << " files to " << templatesDirPath;
         }
     }
 

@@ -26,6 +26,7 @@
 
 #include "iexportprojectscenario.h"
 #include "iprojectconfiguration.h"
+#include "global/iglobalconfiguration.h"
 #include "iinteractive.h"
 #include "inotationwritersregister.h"
 #include "importexport/imagesexport/iimagesexportconfiguration.h"
@@ -38,6 +39,7 @@ class ExportProjectScenario : public IExportProjectScenario, public muse::async:
 {
     muse::GlobalInject<muse::io::IFileSystem> fileSystem;
     muse::GlobalInject<IProjectConfiguration> configuration;
+    muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
     muse::GlobalInject<iex::imagesexport::IImagesExportConfiguration> imagesExportConfiguration;
     muse::ContextInject<muse::IInteractive> interactive = { this };
     muse::ContextInject<INotationWritersRegister> writers = { this };

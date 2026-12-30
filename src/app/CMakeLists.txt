@@ -495,6 +495,15 @@ elseif(OS_IS_ANDROID)
         FILES ${_android_locale_files}
     )
 
+    # Bundle the built-in score templates (New Score > From template) and unpack
+    # them into appDataPath()/templates on first launch.
+    file(GLOB_RECURSE _android_template_files "${PROJECT_SOURCE_DIR}/share/templates/*")
+    qt_add_resources(MuseScoreStudio android_templates
+        PREFIX "/android_templates"
+        BASE "${PROJECT_SOURCE_DIR}/share/templates"
+        FILES ${_android_template_files}
+    )
+
 else()
     message(FATAL_ERROR "Unsupported Platform: ${CMAKE_HOST_SYSTEM_NAME}")
 endif()

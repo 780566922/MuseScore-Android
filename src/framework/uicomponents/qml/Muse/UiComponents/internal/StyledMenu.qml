@@ -532,6 +532,10 @@ MenuView {
                                 }
                             }
 
+                            // On Android a submenu opens in its own window and takes focus;
+                            // without this the parent menu's FocusOut close policy fires
+                            // immediately and closes both menus before the submenu is usable.
+                            root.closePolicies = PopupView.NoAutoClose
                             root.subMenuLoader.parent = item
                             root.subMenuLoader.open(subMenuItems)
                         }

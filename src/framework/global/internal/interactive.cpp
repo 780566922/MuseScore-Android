@@ -495,6 +495,22 @@ static QString androidExternalStoragePath(const QString& uriStr)
     return "/storage/emulated/0/" + decoded.mid(colon + 1);
 }
 
+static QString androidPublicDownloadsPath()
+{
+    QString path;
+    QJniObject dir = QJniObject::callStaticObjectMethod(
+        "android/os/Environment", "getExternalStoragePublicDirectory",
+        "(Ljava/lang/String;)Ljava/io/File;",
+        QJniObject::fromString("Download").object<jstring>());
+    if (dir.isValid()) {
+        path = dir.callObjectMethod("getAbsolutePath", "()Ljava/lang/String;").toString();
+    }
+    if (path.isEmpty()) {
+        path = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    }
+    return path;
+}
+
 static bool androidIsAllFilesAccessGranted()
 {
     return QJniObject::callStaticMethod<jboolean>("android/os/Environment", "isExternalStorageManager", "()Z");
@@ -718,6 +734,23 @@ static io::path_t androidStageSaveUri(const QString& value, const io::path_t& de
         target.placeholderUri = value;
         target.uri = created;
         name = suggested;
+    }
+
+    // When all-files access is granted, write directly to the real shared-storage
+    // file. This keeps the project path human-readable (project properties,
+    // recents, autosave) and avoids copying the file twice on every save.
+    if (androidIsAllFilesAccessGranted()) {
+        QString directPath = androidMediaStoreFilePath(target.uri);
+        if (directPath.isEmpty()) {
+            directPath = androidExternalStoragePath(target.uri);
+        }
+        if (!directPath.isEmpty()) {
+            QFileInfo info(directPath);
+            if (info.absoluteDir().exists() && QFileInfo(info.absolutePath()).isWritable()) {
+                LOGI() << "ANDROID saving directly to shared storage:" << directPath;
+                return io::path_t(directPath);
+            }
+        }
     }
 
     QDir().mkpath(SAF_STAGING_DIR);
@@ -1107,6 +1140,30 @@ io::paths_t Interactive::selectOpeningFilesSync(const std::string& title, const 
 io::path_t Interactive::selectSavingFileSync(const std::string& title, const io::path_t& dir, const std::vector<std::string>& filter,
                                              bool confirmOverwrite)
 {
+#ifdef Q_OS_ANDROID
+    UNUSED(title);
+    UNUSED(filter);
+    UNUSED(confirmOverwrite);
+    // The ColorOS SAF save picker maps the MuseScore filter to
+    // application/octet-stream and appends ".bin" to the filename. Save directly
+    // into the public Downloads folder instead.
+    const QString downloads = androidPublicDownloadsPath();
+    QString name = QFileInfo(dir.toQString()).fileName();
+    if (name.isEmpty()) {
+        name = QString::fromStdString("Untitled.mscz");
+    }
+    QDir().mkpath(downloads);
+    QString candidate = downloads + "/" + name;
+    const QString suffix = QFileInfo(name).suffix();
+    const QString stem = suffix.isEmpty() ? name : name.left(name.size() - suffix.length() - 1);
+    int counter = 1;
+    while (QFileInfo::exists(candidate)) {
+        candidate = downloads + "/" + stem + QString(" (%1)").arg(counter) + (suffix.isEmpty() ? QString() : "." + suffix);
+        ++counter;
+    }
+    LOGI() << "ANDROID saving file to public Downloads:" << candidate;
+    return io::path_t(candidate);
+#else
 #ifndef Q_OS_LINUX
     QFileDialog::Options options;
     options.setFlag(QFileDialog::DontConfirmOverwrite, !confirmOverwrite);
@@ -1123,11 +1180,6 @@ io::path_t Interactive::selectSavingFileSync(const std::string& title, const io:
         return io::path_t();
     }
 
-#ifdef Q_OS_ANDROID
-    io::path_t path = androidStageSaveUri(rv.val.toQString(), dir, filter);
-    LOGI() << "ANDROID save staged:" << path.toQString();
-    return path;
-#else
     return QUrl::fromUserInput(rv.val.toQString()).toLocalFile();
 #endif
 #endif
