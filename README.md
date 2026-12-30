@@ -41,13 +41,13 @@
 ## 下载与安装
 
 1. 打开本仓库的 [Releases](https://github.com/780566922/MuseScore-Android/releases/latest) 页面。
-2. 下载最新版本的 APK（文件名类似 `MuseScore-Studio-Android-arm64-v4.7.8-3.apk`）。
+2. 下载最新版本的 APK（文件名类似 `MuseScore-Studio-Android-arm64-v4.7.8-4.apk`）。
 3. 在平板上点击 APK 安装；如果系统提示「允许安装未知来源应用」，按提示允许一次即可。
 4. 首次启动时按提示授予「所有文件访问权限」，否则无法直接读写「下载」目录里的乐谱和导出文件。
 5. 也可以连接电脑用 adb 安装：
 
    ```bash
-   adb install -r MuseScore-Studio-Android-arm64-v4.7.8-3.apk
+   adb install -r MuseScore-Studio-Android-arm64-v4.7.8-4.apk
    ```
 
 **系统要求**：Android 8.0（API 26）及以上，`arm64-v8a` 设备；建议平板横屏使用。目前只在 ColorOS / 一加平板 3 Pro 上完成完整真机验证。

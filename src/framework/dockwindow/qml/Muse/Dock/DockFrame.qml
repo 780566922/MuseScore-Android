@@ -81,6 +81,22 @@ Rectangle {
         }
     }
 
+    //! NOTE On Android the title bar is not a drag handle. This invisible
+    //! area sits underneath the title bar's own buttons and consumes stray
+    //! touches on the strip so that a drag there cannot scroll the score
+    //! underneath the panel either.
+    MouseArea {
+        id: androidTitleBarShield
+
+        visible: Qt.platform.os === "android" && (root.hasTitleBar || root.hasSingleTab)
+        enabled: visible
+        x: 0
+        y: 0
+        width: parent.width
+        height: tabBar.visible ? tabBar.height : titleBar.visible ? titleBar.height : 0
+        preventStealing: true
+    }
+
     DockTitleBar {
         id: titleBar
 
@@ -124,7 +140,10 @@ Rectangle {
         height: visible ? 35 : 0
 
         visible: root.hasTabBar
-        draggingTabsAllowed: root.hasTabBar && !root.hasSingleTab
+        //! NOTE On Android a touch drag is too easy to mistake for a scroll, and
+        //! dragging a tab out turns a docked panel into a floating window that
+        //! can end up stuck on top of the score. Keep panels docked there.
+        draggingTabsAllowed: root.hasTabBar && !root.hasSingleTab && Qt.platform.os !== "android"
 
         tabBarCpp: Boolean(root.frameCpp) ? root.frameCpp.tabWidget.tabBar : null
         tabsModel: prv.tabsModel
@@ -158,7 +177,11 @@ Rectangle {
                                                            : titleBar.visible ? titleBar : null
         anchors.fill: titleBarComp
 
-        enabled: root.hasTitleBar || root.hasSingleTab
+        //! NOTE On Android this mouse area is what forwards a drag on a panel's
+        //! title bar to KDDockWidgets, which tears the panel off into a floating
+        //! window. Touch drags are not reliable enough for that; leave the title
+        //! bar's own buttons usable and keep every panel in its dock.
+        enabled: (root.hasTitleBar || root.hasSingleTab) && Qt.platform.os !== "android"
         propagateComposedEvents: true
 
         titleBarCpp: root.titleBarCpp

@@ -594,10 +594,16 @@ DockPage {
 
             height: 160
             minimumHeight: root.horizontalPanelMinHeight
-            maximumHeight: root.horizontalPanelMaxHeight
+            //! NOTE: on a tablet the waveform must not grow over the score when
+            //! another bottom panel (e.g. the drumset tools) opens.
+            maximumHeight: Qt.platform.os === "android" ? 240 : root.horizontalPanelMaxHeight
 
             minimumWidth: root.panelMinDimension
             maximumWidth: root.panelMaxDimension
+
+            //! NOTE: keep the audio panel docked on Android; dragging it must not
+            //! turn it into a floating window.
+            floatable: false
 
             groupName: root.horizontalPanelsGroup
 

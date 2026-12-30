@@ -20,6 +20,7 @@
 
 #include <QColor>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QPainterPath>
 #include <QQuickPaintedItem>
 #include <QTimer>
@@ -166,7 +167,10 @@ private:
     void paintMarks(QPainter* painter, const std::vector<int>& ticks, const QColor& color,
                     double lineWidth, double inset, Qt::PenStyle style = Qt::SolidLine) const;
     void paintBarNumbers(QPainter* painter) const;
+    void paintStaticContent(QPainter* painter);
     void paintWave(QPainter* painter, double clipStart, double clipEnd);
+    void invalidateStatic();
+    void invalidateStaticColors();
     void buildWavePaths(double clipStart, double clipEnd);
     void paintOffScoreMarker(QPainter* painter, double x, bool pointingLeft) const;
     void paintPlaybackCursor(QPainter* painter) const;
@@ -220,6 +224,13 @@ private:
     //! it depends on has changed: the playhead moves many times a second, and the
     //! wave does not, so it is not asked to keep up with it.
     bool m_waveDirty = true;
+    //! NOTE The whole track apart from the playhead is drawn into a picture
+    //! once and then simply blitted every frame. Painting the anti-aliased
+    //! wave paths and the bar numbers again and again is what made playback
+    //! stutter on tablets.
+    QImage m_staticCache;
+    bool m_staticDirty = true;
+    double m_staticCacheDpr = 0.0;
     //! The outline of the wave, and the body of it: the first is drawn from how
     //! far the clip swings either way, the second from how loud it is on the
     //! average, which is what makes a loud hit read as a solid one and a quiet

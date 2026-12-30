@@ -22,6 +22,7 @@
 #include <QHoverEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QQuickWindow>
 #include <QWheelEvent>
 #include <QtGui/qevent.h>
 
@@ -43,7 +44,10 @@ using namespace mu::engraving;
 //! How much of the clip one drawn value of the wave stands for. Far more are
 //! asked for than there are pixels to draw them on, so that a peak is never
 //! smoothed away; the envelope hands back fewer when the clip holds fewer.
-static constexpr size_t CLIP_WAVE_BUCKETS = 200000;
+//! NOTE Tablets paint this track with the CPU: enough values for every pixel
+//! of a phone-sized panel, but far fewer than the desktop envelope is built
+//! from, so rebuilding the wave after zooming or dragging stays quick.
+static constexpr size_t CLIP_WAVE_BUCKETS = 65536;
 
 //! How many ticks a whole note is worth, and the shortest beat that is drawn.
 static constexpr int TICKS_PER_WHOLE_NOTE = Constants::DIVISION * 4;
@@ -61,7 +65,11 @@ AudioClipTrackView::AudioClipTrackView(QQuickItem* parent)
     setAcceptHoverEvents(true);
     setFillColor(Qt::transparent);
 
+#ifdef Q_OS_ANDROID
+    m_playbackCursorTimer.setInterval(33); // ~30 fps is plenty for a line on a tablet
+#else
     m_playbackCursorTimer.setInterval(23); // ~43 fps, as the score's own cursor
+#endif
     connect(&m_playbackCursorTimer, &QTimer::timeout, this, &AudioClipTrackView::updatePlaybackCursorInterpolated);
 }
 
@@ -176,7 +184,7 @@ void AudioClipTrackView::rebuild()
     applyZoom(zoom, middle, 0.5);
     m_viewInitialised = true;
 
-    m_waveDirty = true;
+    invalidateStatic();
 
     syncPlaybackTick();
 
@@ -251,7 +259,7 @@ void AudioClipTrackView::setViewRange(int fromTick, int toTick)
     const bool zoomChangedNow = std::abs(newZoom - m_zoom) > 0.001;
 
     m_zoom = newZoom;
-    m_waveDirty = true;
+    invalidateStatic();
 
     if (zoomChangedNow) {
         emit zoomChanged();
@@ -348,7 +356,45 @@ void AudioClipTrackView::envelopeBetween(int firstTick, int lastTick, float& pea
     rms = values > 0 ? float(std::sqrt(sumOfSquares / double(values))) : 0.f;
 }
 
+void AudioClipTrackView::invalidateStatic()
+{
+    m_waveDirty = true;
+    m_staticDirty = true;
+}
+
+void AudioClipTrackView::invalidateStaticColors()
+{
+    m_staticDirty = true;
+}
+
 void AudioClipTrackView::paint(QPainter* painter)
+{
+    if (width() <= 0.0 || height() <= 0.0) {
+        return;
+    }
+
+    const double dpr = window() ? std::max(1.0, window()->devicePixelRatio()) : 1.0;
+    const QSize pixelSize(qMax(1, int(std::ceil(width() * dpr))),
+                          qMax(1, int(std::ceil(height() * dpr))));
+
+    if (m_staticDirty || m_staticCache.size() != pixelSize || std::abs(m_staticCacheDpr - dpr) > 0.001) {
+        m_staticCache = QImage(pixelSize, QImage::Format_ARGB32_Premultiplied);
+        m_staticCache.fill(Qt::transparent);
+        m_staticCacheDpr = dpr;
+
+        QPainter cachePainter(&m_staticCache);
+        cachePainter.scale(dpr, dpr);
+        paintStaticContent(&cachePainter);
+        m_staticDirty = false;
+    }
+
+    painter->setRenderHint(QPainter::Antialiasing, false);
+    painter->drawImage(QRectF(0.0, 0.0, width(), height()), m_staticCache);
+
+    paintPlaybackCursor(painter);
+}
+
+void AudioClipTrackView::paintStaticContent(QPainter* painter)
 {
     painter->setRenderHint(QPainter::Antialiasing, false);
     painter->fillRect(QRectF(0.0, 0.0, width(), height()), m_backgroundColor);
@@ -366,7 +412,6 @@ void AudioClipTrackView::paint(QPainter* painter)
     paintBarNumbers(painter);
 
     if (!m_wave.isValid()) {
-        paintPlaybackCursor(painter);
         paintViewOverview(painter);
         return;
     }
@@ -402,7 +447,6 @@ void AudioClipTrackView::paint(QPainter* painter)
         paintOffScoreMarker(painter, width() - 1.0, false);
     }
 
-    paintPlaybackCursor(painter);
     paintViewOverview(painter);
 }
 
@@ -682,6 +726,7 @@ void AudioClipTrackView::mousePressEvent(QMouseEvent* event)
     }
 
     setKeepMouseGrab(true);
+    invalidateStatic();
     update();
 
     event->accept();
@@ -706,7 +751,7 @@ void AudioClipTrackView::mouseMoveEvent(QMouseEvent* event)
         }
 
         m_dragDeltaTicks = delta;
-        m_waveDirty = true;
+        invalidateStatic();
     } else {
         const double deltaTicks = (m_dragStartX - event->position().x()) * ticksPerPixel();
         const int span = m_viewToTick - m_viewFromTick;
@@ -739,7 +784,7 @@ void AudioClipTrackView::mouseReleaseEvent(QMouseEvent* event)
 
     m_dragMode = DragMode::None;
     m_dragDeltaTicks = 0;
-    m_waveDirty = true;
+    invalidateStatic();
 
     setKeepMouseGrab(false);
     setCursor(m_wave.isValid() && event->modifiers().testFlag(Qt::AltModifier) ? Qt::SizeHorCursor : Qt::ArrowCursor);
@@ -843,7 +888,7 @@ void AudioClipTrackView::geometryChange(const QRectF& newGeometry, const QRectF&
 
     //! NOTE The wave is drawn a point at a time, and a point per pixel, so a
     //! track that has been made wider or narrower has to have it drawn again.
-    m_waveDirty = true;
+    invalidateStatic();
 }
 
 void AudioClipTrackView::onPlayingChanged()
@@ -983,6 +1028,7 @@ void AudioClipTrackView::setBackgroundColor(const QColor& color)
     }
 
     m_backgroundColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -999,6 +1045,7 @@ void AudioClipTrackView::setClipColor(const QColor& color)
     }
 
     m_clipColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -1015,6 +1062,7 @@ void AudioClipTrackView::setWaveColor(const QColor& color)
     }
 
     m_waveColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -1031,6 +1079,7 @@ void AudioClipTrackView::setBarLineColor(const QColor& color)
     }
 
     m_barLineColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -1047,6 +1096,7 @@ void AudioClipTrackView::setBeatLineColor(const QColor& color)
     }
 
     m_beatLineColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -1063,6 +1113,7 @@ void AudioClipTrackView::setMarkerColor(const QColor& color)
     }
 
     m_markerColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -1079,6 +1130,7 @@ void AudioClipTrackView::setLabelColor(const QColor& color)
     }
 
     m_labelColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
@@ -1095,6 +1147,7 @@ void AudioClipTrackView::setPlaybackCursorColor(const QColor& color)
     }
 
     m_playbackCursorColor = color;
+    invalidateStaticColors();
     update();
     emit appearanceChanged();
 }
