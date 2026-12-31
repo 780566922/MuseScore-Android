@@ -55,9 +55,15 @@ public:
     virtual AudioClipWave clipWave(size_t bucketCount) const = 0;
     virtual muse::async::Notification clipWaveChanged() const = 0;
 
+    //! Whether the accompaniment is saved inside the project file.
+    virtual bool packAudioClip() const = 0;
+    virtual void setPackAudioClip(bool pack) = 0;
+    virtual muse::async::Notification packAudioClipChanged() const = 0;
     //! Whether the accompaniment is compressed when packed into the project file.
     virtual bool compressAudioClip() const = 0;
     virtual void setCompressAudioClip(bool compress) = 0;
     virtual muse::async::Notification compressAudioClipChanged() const = 0;
+    //! Whether the clip has an original file on this device to refer back to.
+    virtual bool audioClipHasSourcePath() const = 0;
 };
 }

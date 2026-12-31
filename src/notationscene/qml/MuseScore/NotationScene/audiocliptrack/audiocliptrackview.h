@@ -74,6 +74,7 @@ class AudioClipTrackView : public QQuickPaintedItem, public muse::Contextable, p
     QML_ELEMENT
 
     Q_PROPERTY(bool hasClip READ hasClip NOTIFY hasClipChanged)
+    Q_PROPERTY(bool packAudioClipEnabled READ packAudioClipEnabled WRITE setPackAudioClipEnabled NOTIFY packAudioClipEnabledChanged)
     Q_PROPERTY(bool compressAudioClipEnabled READ compressAudioClipEnabled WRITE setCompressAudioClipEnabled NOTIFY compressAudioClipEnabledChanged)
     Q_PROPERTY(int zoomPercentage READ zoomPercentage NOTIFY zoomChanged)
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY appearanceChanged)
@@ -95,6 +96,10 @@ public:
     explicit AudioClipTrackView(QQuickItem* parent = nullptr);
 
     bool hasClip() const;
+
+    //! Whether the accompaniment audio is saved inside the project file.
+    bool packAudioClipEnabled() const;
+    void setPackAudioClipEnabled(bool enabled);
 
     //! Whether the accompaniment is compressed when saved into the project file.
     bool compressAudioClipEnabled() const;
@@ -132,13 +137,16 @@ public:
     Q_INVOKABLE void pinchZoom(qreal x, qreal factor);
 
     Q_INVOKABLE void removeClip();
+    Q_INVOKABLE void requestRemoveClip();
     Q_INVOKABLE void importAudio();
-    //! NOTE Turning compression back on can make the project much larger and
-    //! the first save slower, so ask for confirmation before changing it.
-    Q_INVOKABLE void requestCompressAudioClipEnabled(bool enabled);
+    //! NOTE Turning packing back on makes the project much larger and the first
+    //! save slower, so ask for confirmation before changing it. Turning packing
+    //! off on a clip with no original file on this device warns about losing the audio.
+    Q_INVOKABLE void requestPackAudioClipEnabled(bool enabled);
 
 signals:
     void hasClipChanged();
+    void packAudioClipEnabledChanged();
     void compressAudioClipEnabledChanged();
     void zoomChanged();
     void appearanceChanged();

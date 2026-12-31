@@ -26,6 +26,7 @@
 #include <QJsonArray>
 #include <cmath>
 #include <QJsonObject>
+#include <QFile>
 
 #include "types/bytearray.h"
 
@@ -335,6 +336,32 @@ void ProjectAudioSettings::setAudioClipOutputParams(const muse::audio::AudioOutp
     }
 }
 
+bool ProjectAudioSettings::packAudioClip() const
+{
+    return m_packAudioClip;
+}
+
+void ProjectAudioSettings::setPackAudioClip(bool pack)
+{
+    if (m_packAudioClip == pack) {
+        return;
+    }
+
+    m_packAudioClip = pack;
+    //! NOTE Drop the packed copy so the next save packs according to the new setting.
+    m_packedClipReady = false;
+    m_packedClipData.clear();
+    m_packedClipFileName.clear();
+
+    m_audioClipPackingChanged.notify();
+    m_settingsChanged.notify();
+}
+
+muse::async::Notification ProjectAudioSettings::audioClipPackingChanged() const
+{
+    return m_audioClipPackingChanged;
+}
+
 bool ProjectAudioSettings::compressAudioClip() const
 {
     return m_compressAudioClip;
@@ -424,6 +451,7 @@ Ret ProjectAudioSettings::read(const engraving::MscReader& reader)
 
     QJsonObject audioClipObj = rootObj.value("audioClip").toObject();
     m_audioClip = audioClipFromJson(audioClipObj);
+    m_packAudioClip = rootObj.value("packAudioClip").toBool(true);
     m_compressAudioClip = rootObj.value("compressAudioClip").toBool(true);
     m_audioClipOutputParams = outputParamsFromJson(rootObj.value("audioClipOut").toObject());
     {
@@ -435,8 +463,21 @@ Ret ProjectAudioSettings::read(const engraving::MscReader& reader)
     if (m_audioClip.isValid()) {
         m_audioClipData = reader.readAudioFile(m_audioClip.fileName);
 
+        if (m_audioClipData.empty() && !m_audioClip.sourcePath.empty()) {
+            //! NOTE The project was saved without packing the audio; refer back
+            //! to the original file on this device when it is still there.
+            QFile source(m_audioClip.sourcePath.toQString());
+            if (source.open(QIODevice::ReadOnly)) {
+                const QByteArray raw = source.readAll();
+                if (!raw.isEmpty()) {
+                    m_audioClipData = ByteArray::fromQByteArray(raw);
+                }
+            }
+        }
+
         if (m_audioClipData.empty()) {
-            //! NOTE The file is missing from the package, so there is nothing to play
+            //! NOTE The file is missing from the package and from its source path,
+            //! so there is nothing to play
             m_audioClip = AudioClipInfo();
             m_audioClipData.clear();
         }
@@ -471,17 +512,23 @@ Ret ProjectAudioSettings::write(engraving::MscWriter& writer, notation::INotatio
 
     rootObj["tracks"] = tracksArray;
     rootObj["activeSoundProfile"] = m_activeSoundProfileName.toQString();
+    rootObj["packAudioClip"] = m_packAudioClip;
     rootObj["compressAudioClip"] = m_compressAudioClip;
 
     if (m_audioClip.isValid()) {
-        if (!m_packedClipReady) {
-            preparePackedClip();
-        }
+        if (m_packAudioClip) {
+            if (!m_packedClipReady) {
+                preparePackedClip();
+            }
 
-        AudioClipInfo packedClip = m_audioClip;
-        packedClip.fileName = m_packedClipFileName;
-        rootObj["audioClip"] = audioClipToJson(packedClip);
-        writer.addAudioFile(packedClip.fileName, m_packedClipData);
+            AudioClipInfo packedClip = m_audioClip;
+            packedClip.fileName = m_packedClipFileName;
+            rootObj["audioClip"] = audioClipToJson(packedClip);
+            writer.addAudioFile(packedClip.fileName, m_packedClipData);
+        } else {
+            //! NOTE Keep the reference only: the audio stays in the original file.
+            rootObj["audioClip"] = audioClipToJson(m_audioClip);
+        }
         QJsonObject clipOut = outputParamsToJson(m_audioClipOutputParams);
         clipOut.insert("muted", m_audioClipOutputParams.muted);
         clipOut.insert("solo", m_audioClipOutputParams.solo);
@@ -729,6 +776,7 @@ AudioClipInfo ProjectAudioSettings::audioClipFromJson(const QJsonObject& object)
     }
 
     result.fileName = String::fromQString(object.value("fileName").toString());
+    result.sourcePath = String::fromQString(object.value("sourcePath").toString());
     result.startTick = object.value("startTick").toInt();
 
     const double inOffset = object.value("inOffset").toDouble(0.0);
@@ -750,6 +798,7 @@ QJsonObject ProjectAudioSettings::audioClipToJson(const AudioClipInfo& clip) con
 {
     QJsonObject result;
     result.insert("fileName", clip.fileName.toQString());
+    result.insert("sourcePath", clip.sourcePath.toQString());
     result.insert("startTick", clip.startTick);
     result.insert("inOffset", clip.inOffset);
     result.insert("outOffset", clip.outOffset);

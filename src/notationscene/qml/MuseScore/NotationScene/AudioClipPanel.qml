@@ -90,15 +90,45 @@ Item {
                 }
             }
 
+            FlatButton {
+                id: removeButton
+
+                visible: track.hasClip
+                width: height
+                height: 30
+                transparent: true
+                icon: IconCode.DELETE_TANK
+                iconFont: ui.theme.toolbarIconsFont
+                toolTipTitle: qsTrc("notation", "移除伴奏")
+                accessible.name: qsTrc("notation", "移除伴奏")
+
+                onClicked: {
+                    track.requestRemoveClip()
+                }
+            }
+
+            CheckBox {
+                id: packToggle
+
+                height: 28
+                visible: track.hasClip
+                text: qsTrc("notation", "将音频保存到工程文件里")
+                checked: track.packAudioClipEnabled
+                onClicked: {
+                    track.requestPackAudioClipEnabled(!checked)
+                }
+            }
+
+            //! NOTE Secondary option: only applies while the audio is packed.
             CheckBox {
                 id: compressToggle
 
                 height: 28
-                visible: track.hasClip
-                text: qsTrc("notation", "将音频打包到工程文件里")
+                visible: track.hasClip && track.packAudioClipEnabled
+                text: qsTrc("notation", "压缩音频")
                 checked: track.compressAudioClipEnabled
                 onClicked: {
-                    track.requestCompressAudioClipEnabled(!checked)
+                    track.compressAudioClipEnabled = !checked
                 }
             }
         }

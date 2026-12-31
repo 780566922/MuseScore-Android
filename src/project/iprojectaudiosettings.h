@@ -40,6 +40,7 @@ using TrackInputParamsMap = std::unordered_map<engraving::InstrumentTrackId, mus
 //! In the first version only a single clip is supported.
 struct AudioClipInfo {
     muse::String fileName;      //! name of the file inside the score package, i.e. Audio/<fileName>
+    muse::String sourcePath;    //! original audio file on this device, if it came from a file (not GP embedded)
     int startTick = 0;          //! score position (in ticks) the clip is aligned to
     double inOffset = 0.0;      //! offset into the audio file, in seconds (trim the head)
     double outOffset = -1.0;    //! offset at which playback stops, in seconds; negative means "until the end"
@@ -49,6 +50,7 @@ struct AudioClipInfo {
     bool operator==(const AudioClipInfo& other) const
     {
         return fileName == other.fileName
+               && sourcePath == other.sourcePath
                && startTick == other.startTick
                && muse::is_equal(inOffset, other.inOffset)
                && muse::is_equal(outOffset, other.outOffset);
@@ -104,8 +106,13 @@ public:
     virtual void setAudioClipAndData(const AudioClipInfo& clip, const muse::ByteArray& data) = 0;
     virtual const muse::audio::AudioOutputParams& audioClipOutputParams() const = 0;
     virtual void setAudioClipOutputParams(const muse::audio::AudioOutputParams& params, bool notifySettingsChanged = true) = 0;
+    //! NOTE Whether the accompaniment audio is saved inside the project file.
+    //! When off, the project only remembers the reference (sourcePath) and stays small.
+    virtual bool packAudioClip() const = 0;
+    virtual void setPackAudioClip(bool pack) = 0;
+    virtual muse::async::Notification audioClipPackingChanged() const = 0;
     //! NOTE Whether an oversized accompaniment is compressed with AAC when packed
-    //! into the project file. Saved in the project so slower devices can opt out.
+    //! into the project file. Only meaningful while packAudioClip() is on.
     virtual bool compressAudioClip() const = 0;
     virtual void setCompressAudioClip(bool compress) = 0;
     virtual muse::async::Notification audioClipCompressionChanged() const = 0;

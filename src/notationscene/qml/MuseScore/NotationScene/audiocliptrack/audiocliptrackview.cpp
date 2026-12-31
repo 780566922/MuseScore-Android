@@ -128,8 +128,12 @@ void AudioClipTrackView::componentComplete()
 
     if (waveProvider()) {
         waveProvider()->clipWaveChanged().onNotify(this, [this]() {
+            emit packAudioClipEnabledChanged();
             emit compressAudioClipEnabledChanged();
             rebuild();
+        });
+        waveProvider()->packAudioClipChanged().onNotify(this, [this]() {
+            emit packAudioClipEnabledChanged();
         });
         waveProvider()->compressAudioClipChanged().onNotify(this, [this]() {
             emit compressAudioClipEnabledChanged();
@@ -246,6 +250,23 @@ void AudioClipTrackView::rebuild()
     update();
 }
 
+bool AudioClipTrackView::packAudioClipEnabled() const
+{
+    return waveProvider() ? waveProvider()->packAudioClip() : true;
+}
+
+void AudioClipTrackView::setPackAudioClipEnabled(bool enabled)
+{
+    if (packAudioClipEnabled() == enabled) {
+        return;
+    }
+
+    if (waveProvider()) {
+        waveProvider()->setPackAudioClip(enabled);
+    }
+    emit packAudioClipEnabledChanged();
+}
+
 bool AudioClipTrackView::compressAudioClipEnabled() const
 {
     return waveProvider() ? waveProvider()->compressAudioClip() : true;
@@ -263,20 +284,41 @@ void AudioClipTrackView::setCompressAudioClipEnabled(bool enabled)
     emit compressAudioClipEnabledChanged();
 }
 
-void AudioClipTrackView::requestCompressAudioClipEnabled(bool enabled)
+void AudioClipTrackView::requestPackAudioClipEnabled(bool enabled)
 {
-    if (compressAudioClipEnabled() == enabled) {
+    if (packAudioClipEnabled() == enabled) {
         return;
     }
 
     if (!enabled) {
-        setCompressAudioClipEnabled(false);
+        if (!waveProvider() || waveProvider()->audioClipHasSourcePath()) {
+            setPackAudioClipEnabled(false);
+            return;
+        }
+
+        const std::string title = muse::trc("notation", "将音频保存到工程文件里");
+        const std::string text = muse::trc("notation",
+                                           "当前伴奏没有本机原音频文件（来自工程内嵌或 Guitar Pro 文件）。关闭后，工程文件将不再保存伴奏，下次打开这个工程会没有伴奏。\n\n确定要关闭吗？");
+
+        if (interactive()) {
+            interactive()->question(title, text, {
+                muse::IInteractive::Button::Yes, muse::IInteractive::Button::No
+            }, muse::IInteractive::Button::No)
+            .onResolve(this, [this](const muse::IInteractive::Result& res) {
+                if (res.isButton(muse::IInteractive::Button::Yes)) {
+                    setPackAudioClipEnabled(false);
+                }
+            });
+            return;
+        }
+
+        setPackAudioClipEnabled(false);
         return;
     }
 
-    const std::string title = muse::trc("notation", "将音频打包到工程文件里");
+    const std::string title = muse::trc("notation", "将音频保存到工程文件里");
     const std::string text = muse::trc("notation",
-                                       "开启后，伴奏音频会打包进工程文件，工程文件体积会显著增大（可能达到十几 MB 甚至更大），首次保存也可能比关闭时慢一些。\n\n确定要开启吗？");
+                                       "开启后，伴奏音频会保存进工程文件，工程文件体积会明显增大（可能达到十几 MB 甚至更大），首次保存也可能比关闭时慢一些。\n\n确定要开启吗？");
 
     if (interactive()) {
         interactive()->question(title, text, {
@@ -284,13 +326,13 @@ void AudioClipTrackView::requestCompressAudioClipEnabled(bool enabled)
         }, muse::IInteractive::Button::No)
         .onResolve(this, [this](const muse::IInteractive::Result& res) {
             if (res.isButton(muse::IInteractive::Button::Yes)) {
-                setCompressAudioClipEnabled(true);
+                setPackAudioClipEnabled(true);
             }
         });
         return;
     }
 
-    setCompressAudioClipEnabled(true);
+    setPackAudioClipEnabled(true);
 }
 
 bool AudioClipTrackView::hasClip() const
@@ -1428,6 +1470,31 @@ void AudioClipTrackView::removeClip()
     if (actionsDispatcher()) {
         actionsDispatcher()->dispatch("detach-audio-clip");
     }
+}
+
+void AudioClipTrackView::requestRemoveClip()
+{
+    if (!hasClip()) {
+        return;
+    }
+
+    const std::string title = muse::trc("notation", "移除伴奏");
+    const std::string text = muse::trc("notation",
+                                       "确定要移除当前伴奏吗？移除后不会再播放伴奏，已调整的偏移也会一起清除。");
+
+    if (interactive()) {
+        interactive()->question(title, text, {
+            muse::IInteractive::Button::Yes, muse::IInteractive::Button::No
+        }, muse::IInteractive::Button::No)
+        .onResolve(this, [this](const muse::IInteractive::Result& res) {
+            if (res.isButton(muse::IInteractive::Button::Yes)) {
+                removeClip();
+            }
+        });
+        return;
+    }
+
+    removeClip();
 }
 
 void AudioClipTrackView::importAudio()

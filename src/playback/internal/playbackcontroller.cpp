@@ -1511,6 +1511,7 @@ muse::Ret PlaybackController::attachAudioClip(const muse::io::path_t& path)
     project::AudioClipInfo clip = audioSettings()->audioClip();
     const muse::String previousName = clip.fileName;
     clip.fileName = muse::io::filename(path).toString();
+    clip.sourcePath = muse::String::fromQString(path.toQString());
     if (previousName != clip.fileName) {
         // A newly chosen file must not inherit the trim offsets of the one it
         // replaces: they were meaningful only for the old audio.
@@ -1609,6 +1610,32 @@ mu::notation::AudioClipWave PlaybackController::clipWave(size_t bucketCount) con
 muse::async::Notification PlaybackController::clipWaveChanged() const
 {
     return m_clipWaveChanged;
+}
+
+bool PlaybackController::packAudioClip() const
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    return settings ? settings->packAudioClip() : true;
+}
+
+void PlaybackController::setPackAudioClip(bool pack)
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    if (settings) {
+        settings->setPackAudioClip(pack);
+    }
+}
+
+muse::async::Notification PlaybackController::packAudioClipChanged() const
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    return settings ? settings->audioClipPackingChanged() : muse::async::Notification();
+}
+
+bool PlaybackController::audioClipHasSourcePath() const
+{
+    mu::project::IProjectAudioSettingsPtr settings = audioSettings();
+    return settings && settings->audioClip().isValid() && !settings->audioClip().sourcePath.empty();
 }
 
 bool PlaybackController::compressAudioClip() const

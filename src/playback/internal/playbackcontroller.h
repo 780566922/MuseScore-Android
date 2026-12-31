@@ -148,9 +148,13 @@ public:
 
     notation::AudioClipWave clipWave(size_t bucketCount) const override;
     muse::async::Notification clipWaveChanged() const override;
+    bool packAudioClip() const override;
+    void setPackAudioClip(bool pack) override;
+    muse::async::Notification packAudioClipChanged() const override;
     bool compressAudioClip() const override;
     void setCompressAudioClip(bool compress) override;
     muse::async::Notification compressAudioClipChanged() const override;
+    bool audioClipHasSourcePath() const override;
 
 private:
     muse::audio::IPlayerPtr currentPlayer() const;
