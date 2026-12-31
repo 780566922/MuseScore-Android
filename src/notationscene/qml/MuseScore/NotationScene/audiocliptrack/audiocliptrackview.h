@@ -41,6 +41,8 @@
 #include "notation/inotation_fwd.h"
 
 namespace mu::notation {
+class AudioClipCursorItem;
+
 //! The audio clip attached to the score, drawn as a track of its own below it.
 //!
 //! Unlike the score, which lays its notes out by how much room each of them
@@ -194,20 +196,25 @@ private:
     double tickForX(double x) const;
 
     //! How far the clip swings, and how loud it is, between two of the track's
-    //! ticks: `trough` comes back negative or nothing, the rest positive.
-    void envelopeBetween(int firstTick, int lastTick, float& peak, float& trough, float& rms) const;
+    //! ticks: `trough` comes back negative or nothing, the rest positive. The
+    //! drag offset is taken out before the clip's own values are read.
+    void envelopeBetween(int firstTick, int lastTick, int deltaTicks,
+                         float& peak, float& trough, float& rms) const;
 
     void paintMarks(QPainter* painter, const std::vector<int>& ticks, const QColor& color,
                     double lineWidth, double inset, Qt::PenStyle style = Qt::SolidLine) const;
     void paintBarNumbers(QPainter* painter) const;
+    void paintGridContent(QPainter* painter);
     void paintStaticContent(QPainter* painter);
-    void paintWave(QPainter* painter, double clipStart, double clipEnd);
+    void ensureGridCache();
+    void ensureWaveLayer();
+    void buildWaveLayer(int baseDeltaTicks, bool overscan);
     void invalidateStatic();
     void invalidateStaticColors();
-    void buildWavePaths(double clipStart, double clipEnd);
+    void invalidateClipVisual();
     void paintOffScoreMarker(QPainter* painter, double x, bool pointingLeft) const;
-    void paintPlaybackCursor(QPainter* painter) const;
     void paintViewOverview(QPainter* painter) const;
+    void syncPlaybackCursorItem();
 
     void onPlayingChanged();
     void updatePlaybackCursorInterpolated();
@@ -279,18 +286,33 @@ private:
     //! it depends on has changed: the playhead moves many times a second, and the
     //! wave does not, so it is not asked to keep up with it.
     bool m_waveDirty = true;
+    //! NOTE The grid and bar numbers are painted into their own transparent
+    //! layer so a clip dragged over the score only has to blit it instead of
+    //! laying every line and number out again on every touch move.
+    QImage m_gridCache;
+    bool m_gridDirty = true;
+    double m_gridCacheDpr = 0.0;
+    //! NOTE The anti-aliased wave is rasterised into a picture of its own. While
+    //! the clip is being dragged that picture is wider than the view by a screen
+    //! either side, so moving the clip only slides the picture instead of
+    //! rebuilding all 65536 envelope values every time the finger moves.
+    QImage m_waveLayer;
+    double m_waveLayerDpr = 0.0;
+    double m_waveLayerLeft = 0.0;
+    double m_waveLayerWidth = 0.0;
+    int m_waveLayerBaseDeltaTicks = 0;
+    bool m_waveLayerOverscan = false;
+    double m_waveDataMax = 0.0;
     //! NOTE The whole track apart from the playhead is drawn into a picture
-    //! once and then simply blitted every frame. Painting the anti-aliased
-    //! wave paths and the bar numbers again and again is what made playback
-    //! stutter on tablets.
+    //! once and then simply blitted. During a drag the same content is painted
+    //! straight onto the canvas from the cached layers instead, which keeps the
+    //! drag free of text, grid and wave-path work.
     QImage m_staticCache;
     bool m_staticDirty = true;
     double m_staticCacheDpr = 0.0;
-    //! The outline of the wave, and the body of it: the first is drawn from how
-    //! far the clip swings either way, the second from how loud it is on the
-    //! average, which is what makes a loud hit read as a solid one and a quiet
-    //! stretch as a thin one.
-    QPainterPath m_wavePath;
+    //! The playhead lives in a narrow child item. Moving it then repaints a
+    //! strip a few pixels wide instead of the whole track thirty times a second.
+    AudioClipCursorItem* m_cursorItem = nullptr;
 
     QTimer m_playbackCursorTimer;
     QElapsedTimer m_elapsedTimer;

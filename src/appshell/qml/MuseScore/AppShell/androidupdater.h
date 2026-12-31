@@ -92,6 +92,7 @@ private:
     bool installApk(const QString& filePath);
     QString downloadFilePath() const;
     void clearDownloadFile();
+    void cleanupInstalledUpdatePackage();
     static bool isNewerVersion(const QString& latest, const QString& current);
     static QVector<int> versionNumbers(const QString& version);
 

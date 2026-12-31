@@ -45,6 +45,7 @@ static bool androidClearJniException(QJniEnvironment& env, bool ret)
 
 static const char* UPDATE_REPO = "780566922/MuseScore-Android";
 static const char* IGNORED_VERSION_KEY = "androidUpdate/ignoredVersion";
+static const char* PENDING_INSTALL_VERSION_KEY = "androidUpdate/pendingInstallVersion";
 
 AndroidUpdater::AndroidUpdater(QObject* parent)
     : QObject(parent)
@@ -91,6 +92,8 @@ AndroidUpdater::AndroidUpdater(QObject* parent)
         QStringLiteral("https://ghproxy.net/"),
         QString()
     };
+
+    cleanupInstalledUpdatePackage();
 }
 
 AndroidUpdater::~AndroidUpdater()
@@ -194,6 +197,26 @@ void AndroidUpdater::clearDownloadFile()
     if (!m_downloadPath.isEmpty()) {
         QFile::remove(m_downloadPath);
     }
+}
+
+void AndroidUpdater::cleanupInstalledUpdatePackage()
+{
+    QSettings settings;
+    const QString pendingVersion = settings.value(PENDING_INSTALL_VERSION_KEY).toString();
+    if (pendingVersion.isEmpty() || pendingVersion != currentVersion()) {
+        //! NOTE Still on the old build: the update was cancelled or failed, so
+        //! the downloaded APK is kept for the next retry.
+        return;
+    }
+
+    //! NOTE The new build is running, so the package that installed it is no
+    //! longer needed. It lives in the app's private files directory and would
+    //! otherwise stay there until the next update overwrites it.
+    const QString path = downloadFilePath();
+    if (!path.isEmpty()) {
+        QFile::remove(path);
+    }
+    settings.remove(PENDING_INSTALL_VERSION_KEY);
 }
 
 bool AndroidUpdater::isIgnored(const QString& version) const
@@ -648,6 +671,7 @@ void AndroidUpdater::finishDownloadSuccess()
     emit progressChanged();
     setState("installing");
 
+    QSettings().setValue(PENDING_INSTALL_VERSION_KEY, m_latestVersion);
     if (!installApk(m_downloadPath)) {
         setState("install_failed", tr("已下载，但无法打开系统安装程序"));
     }
