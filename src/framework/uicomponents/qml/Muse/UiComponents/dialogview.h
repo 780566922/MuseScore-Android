@@ -118,5 +118,7 @@ private:
     QVariantMap m_ret;
     bool m_draggingWindow = false;
     QPointF m_dragPointInWindow;
+    QPointF m_dragAnchorScreenPos;
+    QPointF m_dragAnchorWindowPos;
 };
 }

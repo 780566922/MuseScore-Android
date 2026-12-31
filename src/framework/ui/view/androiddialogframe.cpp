@@ -171,7 +171,8 @@ protected:
             update();
         } else {
             m_dragging = true;
-            m_dragOffset = mapToGlobal(event->position().toPoint()) - m_dialog->pos();
+            m_anchorGlobal = event->globalPosition().toPoint();
+            m_anchorWindowPos = m_dialog->pos();
             setCursor(Qt::ClosedHandCursor);
         }
         event->accept();
@@ -182,18 +183,27 @@ protected:
         const QPoint pos = event->position().toPoint();
 
         if (m_dragging) {
-            QPoint target = mapToGlobal(event->position().toPoint()) - m_dragOffset;
-            if (QScreen* screen = m_dialog->screen()) {
-                const QRect avail = screen->availableGeometry();
-                const int minVisible = 80;
-                const int maxX = qMax(avail.left(), avail.right() - minVisible);
-                const int minX = qMin(avail.left() - m_dialog->width() + minVisible, maxX);
-                const int maxY = qMax(avail.top(), avail.bottom() - kTitleBarHeight);
-                target.setX(qBound(minX, target.x(), maxX));
-                target.setY(qBound(avail.top(), target.y(), maxY));
-            }
-            if (target != m_dialog->pos()) {
-                m_dialog->move(target);
+            const QPoint globalPos = event->globalPosition().toPoint();
+            const QPoint delta = globalPos - m_anchorGlobal;
+
+            // Ignore finger-tremor noise while holding still (see DialogView).
+            constexpr int kDragDeadband = 3;
+            if (qAbs(delta.x()) >= kDragDeadband || qAbs(delta.y()) >= kDragDeadband) {
+                QPoint target = m_anchorWindowPos + delta;
+                if (QScreen* screen = m_dialog->screen()) {
+                    const QRect avail = screen->availableGeometry();
+                    const int minVisible = 80;
+                    const int maxX = qMax(avail.left(), avail.right() - minVisible);
+                    const int minX = qMin(avail.left() - m_dialog->width() + minVisible, maxX);
+                    const int maxY = qMax(avail.top(), avail.bottom() - kTitleBarHeight);
+                    target.setX(qBound(minX, target.x(), maxX));
+                    target.setY(qBound(avail.top(), target.y(), maxY));
+                }
+                if (target != m_dialog->pos()) {
+                    m_dialog->move(target);
+                }
+                m_anchorWindowPos = target;
+                m_anchorGlobal = globalPos;
             }
             event->accept();
             return;
@@ -249,7 +259,8 @@ private:
     bool m_dragging = false;
     bool m_closeHover = false;
     bool m_closePressed = false;
-    QPoint m_dragOffset;
+    QPoint m_anchorGlobal;
+    QPoint m_anchorWindowPos;
 };
 
 class AndroidDialogFrameFilter : public QObject
@@ -294,7 +305,6 @@ private:
 
         if (layout) {
             const QSize oldSize = dialog->size();
-            const QPoint oldCenter = dialog->geometry().center();
             QSize newSize(oldSize.width() + kContentInset * 2,
                           oldSize.height() + kContentInset * 2 + kTitleBarHeight);
             QRect target(QPoint(0, 0), newSize);
@@ -303,7 +313,9 @@ private:
                 newSize.setWidth(qMin(newSize.width(), avail.width()));
                 newSize.setHeight(qMin(newSize.height(), avail.height()));
                 target.setSize(newSize);
-                target.moveCenter(oldCenter);
+                // NOTE: on Android the dialog geometry may still be (0,0) before
+                // it is shown, so always center it on the screen after resizing.
+                target.moveCenter(avail.center());
                 if (target.left() < avail.left()) {
                     target.moveLeft(avail.left());
                 }
