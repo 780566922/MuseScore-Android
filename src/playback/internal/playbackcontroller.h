@@ -234,7 +234,6 @@ private:
     void setupAudioClipTrack();
     void removeAudioClipTrack();
     muse::audio::secs_t audioClipStartSec(int startTick) const;
-    int rawTickAtSec(muse::audio::secs_t sec) const;
     void subscribeOnAudioParamsChanges();
     void setupSequenceTracks();
     void setupSequencePlayer();

@@ -1474,28 +1474,6 @@ muse::audio::secs_t PlaybackController::audioClipStartSec(int startTick) const
     return playedTickToSecs(int(tick));
 }
 
-int PlaybackController::rawTickAtSec(muse::audio::secs_t sec) const
-{
-    const mu::notation::INotationPlaybackPtr playback = notationPlayback();
-    const Score* score = m_notation && m_notation->elements() ? m_notation->elements()->msScore() : nullptr;
-    if (!playback || !score) {
-        return 0;
-    }
-
-    if (sec < 0.0) {
-        return int(std::llround(sec * double(Constants::DIVISION) * tempoBpsAtTick(score, 0)));
-    }
-
-    const muse::audio::secs_t total = playback->totalPlayTime();
-    if (total <= 0.0 || sec <= total) {
-        return playback->secToTick(sec);
-    }
-
-    const int scoreEndTick = score->lastMeasureMM() ? score->lastMeasureMM()->endTick().ticks() : 0;
-    const double endTempoTicks = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
-    return scoreEndTick + int(std::llround((sec - total) * endTempoTicks));
-}
-
 muse::Ret PlaybackController::attachAudioClip(const muse::io::path_t& path)
 {
     if (!audioSettings() || !audioClipResolver() || !fileSystem()) {
@@ -1593,11 +1571,46 @@ mu::notation::AudioClipWave PlaybackController::clipWave(size_t bucketCount) con
         return wave;
     }
 
-    const double startSec = audioClipStartSec(clip.startTick);
-    const double endSec = startSec + (envelope.toSec - envelope.fromSec);
+    const Score* score = m_notation && m_notation->elements() ? m_notation->elements()->msScore() : nullptr;
+    const mu::engraving::TempoMap* tempoMap = score ? score->tempomap() : nullptr;
+    if (!score || !tempoMap) {
+        return wave;
+    }
+
+    //! NOTE The waveform is drawn on the score's written tick timeline, while
+    //! playback runs on the unrolled timeline where repeats and jumps expand the
+    //! score. Mapping the clip's end through the unrolled timeline (secToTick)
+    //! folds all repeated passes back into the written measures and squeezes the
+    //! waveform by the repeat factor, so every beat on it drifts away from the
+    //! bar grid. The tick span must instead be measured on the written tempo map:
+    //! the clip keeps its real duration in score ticks, and only spills past the
+    //! last measure when the audio itself is longer than the written score.
+    const int scoreEndTick = score->lastMeasureMM() ? score->lastMeasureMM()->endTick().ticks() : 0;
+    const double ticksPerSecondAtStart = double(Constants::DIVISION) * tempoBpsAtTick(score, 0);
+    const double ticksPerSecondAtEnd = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
+    const double writtenTotalSec = tempoMap->tick2time(scoreEndTick);
+
+    double startWrittenSec = 0.0;
+    if (clip.startTick < 0) {
+        startWrittenSec = double(clip.startTick) / ticksPerSecondAtStart;
+    } else if (clip.startTick >= scoreEndTick) {
+        startWrittenSec = writtenTotalSec + double(clip.startTick - scoreEndTick) / ticksPerSecondAtEnd;
+    } else {
+        startWrittenSec = tempoMap->tick2time(clip.startTick);
+    }
+
+    const double endWrittenSec = startWrittenSec + (envelope.toSec - envelope.fromSec);
+    int endTick = clip.startTick;
+    if (endWrittenSec <= 0.0) {
+        endTick = int(std::llround(endWrittenSec * ticksPerSecondAtStart));
+    } else if (endWrittenSec >= writtenTotalSec) {
+        endTick = scoreEndTick + int(std::llround((endWrittenSec - writtenTotalSec) * ticksPerSecondAtEnd));
+    } else {
+        endTick = int(std::llround(tempoMap->time2tick(endWrittenSec)));
+    }
 
     wave.startTick = clip.startTick;
-    wave.endTick = rawTickAtSec(endSec);
+    wave.endTick = endTick;
     wave.sourceName = clip.fileName.toStdString();
     wave.totalSec = envelope.totalSec;
     wave.peaks = std::move(envelope.peaks);
@@ -1764,8 +1777,11 @@ void PlaybackController::subscribeOnAudioParamsChanges()
     });
 
     notationConfiguration()->isPlayRepeatsChanged().onNotify(this, [this]() {
+        // Repeats change where a raw tick falls on the played timeline, so the
+        // clip's start time must be recomputed as well as its track.
         removeAudioClipTrack();
         setupAudioClipTrack();
+        m_clipWaveChanged.notify();
     });
 
 }
