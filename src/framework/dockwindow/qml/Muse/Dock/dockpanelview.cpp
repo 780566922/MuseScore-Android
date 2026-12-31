@@ -170,6 +170,7 @@ DockPanelView::~DockPanelView()
     dockWidget->setProperty(CONTEXT_MENU_MODEL_PROPERTY, QVariant::fromValue(nullptr));
     dockWidget->setProperty(TITLEBAR_PROPERTY, QVariant::fromValue(nullptr));
     dockWidget->setProperty(TOOLBAR_COMPONENT_PROPERTY, QVariant::fromValue(nullptr));
+    dockWidget->setProperty(CONTENT_TOP_MARGIN_PROPERTY, QVariant());
 }
 
 QString DockPanelView::groupName() const
@@ -202,6 +203,7 @@ void DockPanelView::componentComplete()
     dockWidget->setProperty(CONTEXT_MENU_MODEL_PROPERTY, QVariant::fromValue(m_menuModel));
     dockWidget->setProperty(TITLEBAR_PROPERTY, QVariant::fromValue(m_titleBar));
     dockWidget->setProperty(TOOLBAR_COMPONENT_PROPERTY, QVariant::fromValue(m_toolbarComponent));
+    dockWidget->setProperty(CONTENT_TOP_MARGIN_PROPERTY, m_contentTopMargin);
 
     connect(m_menuModel, &AbstractMenuModel::itemsChanged, [dockWidget, this]() {
         if (dockWidget) {
@@ -236,6 +238,26 @@ QQmlComponent* DockPanelView::titleBar() const
 QQmlComponent* DockPanelView::toolbarComponent() const
 {
     return m_toolbarComponent;
+}
+
+int DockPanelView::contentTopMargin() const
+{
+    return m_contentTopMargin;
+}
+
+void DockPanelView::setContentTopMargin(int margin)
+{
+    if (m_contentTopMargin == margin) {
+        return;
+    }
+
+    m_contentTopMargin = margin;
+
+    if (KDDockWidgets::DockWidgetQuick* dockWidget = this->dockWidget()) {
+        dockWidget->setProperty(CONTENT_TOP_MARGIN_PROPERTY, m_contentTopMargin);
+    }
+
+    emit contentTopMarginChanged();
 }
 
 void DockPanelView::setContextMenuModel(AbstractMenuModel* model)

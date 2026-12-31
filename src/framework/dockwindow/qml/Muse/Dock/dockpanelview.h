@@ -43,6 +43,7 @@ class DockPanelView : public DockBase
         * contextMenuModel READ contextMenuModel WRITE setContextMenuModel NOTIFY contextMenuModelChanged)
     Q_PROPERTY(QQmlComponent * titleBar READ titleBar WRITE setTitleBar NOTIFY titleBarChanged)
     Q_PROPERTY(QQmlComponent * toolbarComponent READ toolbarComponent WRITE setToolbarComponent NOTIFY toolbarComponentChanged)
+    Q_PROPERTY(int contentTopMargin READ contentTopMargin WRITE setContentTopMargin NOTIFY contentTopMarginChanged)
 
     QML_ELEMENT
 
@@ -54,6 +55,7 @@ public:
     uicomponents::AbstractMenuModel* contextMenuModel() const;
     QQmlComponent* titleBar() const;
     QQmlComponent* toolbarComponent() const;
+    int contentTopMargin() const;
 
     bool isTabAllowed(const DockPanelView* tab) const;
     void addPanelAsTab(DockPanelView* tab);
@@ -64,12 +66,14 @@ public slots:
     void setContextMenuModel(uicomponents::AbstractMenuModel* model);
     void setTitleBar(QQmlComponent* titleBar);
     void setToolbarComponent(QQmlComponent* component);
+    void setContentTopMargin(int margin);
 
 signals:
     void groupNameChanged();
     void contextMenuModelChanged();
     void titleBarChanged();
     void toolbarComponentChanged();
+    void contentTopMarginChanged();
 
     void panelShown();
 
@@ -82,5 +86,6 @@ private:
     DockPanelMenuModel* m_menuModel = nullptr;
     QQmlComponent* m_titleBar = nullptr;
     QQmlComponent* m_toolbarComponent = nullptr;
+    int m_contentTopMargin = 12;
 };
 }

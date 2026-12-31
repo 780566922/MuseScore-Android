@@ -29,11 +29,6 @@ Item {
     property NavigationSection navigationSection: null
     property int contentNavigationPanelOrderStart: 1
 
-    //! NOTE Folding the waveform away does not touch the clip: the music keeps
-    //! playing, only the track is out of the way. The panel is shrunk down to a
-    //! slim bar with a button to bring it back.
-    property bool collapsed: false
-
     //! NOTE The dock separator is hard to grab on a touch screen, so the
     //! waveform exposes its own height drag grip in the toolbar row.
     signal heightResizeStarted()
@@ -48,7 +43,7 @@ Item {
 
     anchors.fill: parent
 
-    //! NOTE A dedicated toolbar row between the score's top toolbar and the
+    //! NOTE A dedicated toolbar row between the panel tab bar and the
     //! waveform. Buttons and switches live here instead of floating on the
     //! waveform, so they never cover the wave or its bar numbers.
     Rectangle {
@@ -59,7 +54,6 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         height: root.toolbarHeight
-        visible: !root.collapsed
         color: ui.theme.backgroundPrimaryColor
 
         Rectangle {
@@ -85,7 +79,7 @@ Item {
                 height: 26
                 Layout.preferredHeight: 26
                 transparent: true
-                //! NOTE Icon and label on one line inside a 36dp toolbar row.
+                //! NOTE Icon and label on one line inside the toolbar row.
                 //! FlatButton stacks them vertically by default, which made this
                 //! button (and the collapse button) taller than every neighbour
                 //! and pushed the row out of shape.
@@ -125,6 +119,8 @@ Item {
 
                 height: 26
                 Layout.preferredHeight: 26
+                boxSize: 18
+                centerContent: true
                 visible: track.hasClip
                 text: qsTrc("notation", "将音频保存到工程文件里")
                 checked: track.packAudioClipEnabled
@@ -139,6 +135,8 @@ Item {
 
                 height: 26
                 Layout.preferredHeight: 26
+                boxSize: 18
+                centerContent: true
                 visible: track.hasClip && track.packAudioClipEnabled
                 text: qsTrc("notation", "压缩音频")
                 checked: track.compressAudioClipEnabled
@@ -149,12 +147,16 @@ Item {
         }
 
         //! NOTE Touch-friendly height grip: drag up to make the waveform taller,
-        //! drag down to return it to a more compact strip.
+        //! drag down to return it to a more compact strip. It sits between the
+        //! left and right control groups instead of blindly centring on the
+        //! panel, so it cannot overlap the switches on narrow phone screens.
         Rectangle {
             id: heightGrip
 
-            anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
+            x: Math.max(8 + leftControls.implicitWidth + 6,
+                        Math.min(toolbar.width - 8 - rightControls.implicitWidth - 6 - width,
+                                 Math.round((toolbar.width - width) / 2)))
 
             width: heightGripLabel.implicitWidth + 18
             height: 24
@@ -234,24 +236,6 @@ Item {
             visible: track.hasClip
 
             FlatButton {
-                icon: IconCode.ARROW_DOWN
-                iconFont: ui.theme.toolbarIconsFont
-
-                height: 26
-                Layout.preferredHeight: 26
-                transparent: true
-                orientation: Qt.Horizontal
-                text: qsTrc("notation", "收起")
-
-                toolTipTitle: qsTrc("notation", "收起波形条（音乐继续播放）")
-                accessible.name: qsTrc("notation", "收起波形条")
-
-                onClicked: {
-                    root.collapsed = true
-                }
-            }
-
-            FlatButton {
                 icon: IconCode.ZOOM_OUT
                 iconFont: ui.theme.toolbarIconsFont
 
@@ -326,7 +310,6 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        visible: !root.collapsed
 
         backgroundColor: ui.theme.backgroundPrimaryColor
         clipColor: ui.theme.accentColor
@@ -344,7 +327,7 @@ Item {
 
     StyledTextLabel {
         anchors.centerIn: track
-        visible: !root.collapsed && !track.hasClip
+        visible: !track.hasClip
         text: qsTrc("notation", "还没有伴奏音频，点击左上角“导入伴奏”添加")
         color: ui.theme.fontPrimaryColor
     }
@@ -361,7 +344,7 @@ Item {
         radius: 12
         color: ui.theme.backgroundPrimaryColor
         opacity: 0.82
-        visible: !root.collapsed && track.hasClip
+        visible: track.hasClip
 
         StyledTextLabel {
             id: hintLabel
@@ -372,39 +355,9 @@ Item {
         }
     }
 
-    //! NOTE The collapsed strip: the music is still there, so keep a clear way
-    //! to unfold the waveform again.
-    Rectangle {
-        id: collapsedBar
-
-        z: 30
-        anchors.fill: parent
-        visible: root.collapsed
-        color: ui.theme.backgroundPrimaryColor
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {
-                root.collapsed = false
-            }
-        }
-
-        FlatButton {
-            anchors.centerIn: parent
-            icon: IconCode.ARROW_UP
-            iconFont: ui.theme.toolbarIconsFont
-            text: qsTrc("notation", "伴奏波形已收起 · 点击展开")
-            transparent: true
-            onClicked: {
-                root.collapsed = false
-            }
-        }
-    }
-
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
-        enabled: !root.collapsed
 
         onClicked: function(mouse) {
             if (!track.hasClip) {

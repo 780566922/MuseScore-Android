@@ -33,6 +33,7 @@ constexpr const char* CONTEXT_MENU_MODEL_PROPERTY("contextMenuModel");
 constexpr const char* DOCK_PANEL_PROPERTY("dockPanel");
 constexpr const char* TITLEBAR_PROPERTY("titleBar");
 constexpr const char* TOOLBAR_COMPONENT_PROPERTY("toolbarComponent");
+constexpr const char* CONTENT_TOP_MARGIN_PROPERTY("contentTopMargin");
 
 //! NOTE: need to be synchronized with Window shadow(see DockFloatingWindow margins)
 inline constexpr int DOCK_WINDOW_SHADOW(8);

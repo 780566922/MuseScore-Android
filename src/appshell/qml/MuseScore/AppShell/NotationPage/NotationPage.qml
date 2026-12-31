@@ -105,7 +105,6 @@ DockPage {
     readonly property int horizontalPanelMinHeight: 100
     readonly property int horizontalPanelMaxHeight: 520
     readonly property int audioPanelDefaultHeight: 196
-    readonly property int audioPanelCollapsedHeight: 40
     readonly property int audioPanelMinExpandedHeight: 120
     //! NOTE: allow the waveform to grow tall on Android as well, so quiet or
     //! dense clips can be inspected clearly without hiding the whole score.
@@ -118,7 +117,6 @@ DockPage {
         return Math.max(root.audioPanelMinExpandedHeight, Math.min(preferred, available))
     }
     readonly property int audioPanelMaxHeight: root.audioPanelMaxAllowedHeight()
-    property bool audioPanelCollapsed: false
     property int audioPanelExpandedHeight: root.audioPanelDefaultHeight
     property int audioPanelHeightDragStart: root.audioPanelDefaultHeight
 
@@ -134,8 +132,8 @@ DockPage {
         if (audioPanel.maximumHeight !== maxHeight) {
             audioPanel.maximumHeight = maxHeight
         }
-        if (audioPanel.minimumHeight !== root.audioPanelCollapsedHeight) {
-            audioPanel.minimumHeight = root.audioPanelCollapsedHeight
+        if (audioPanel.minimumHeight !== root.audioPanelMinExpandedHeight) {
+            audioPanel.minimumHeight = root.audioPanelMinExpandedHeight
         }
     }
 
@@ -150,8 +148,7 @@ DockPage {
 
     function applyAudioPanelHeight() {
         root.syncAudioPanelLimits()
-        const targetHeight = root.audioPanelCollapsed ? root.audioPanelCollapsedHeight : root.audioPanelExpandedHeight
-        audioPanel.resize(audioPanel.width, targetHeight)
+        audioPanel.resize(audioPanel.width, root.audioPanelExpandedHeight)
     }
 
     readonly property int panelMinDimension: 10
@@ -667,11 +664,11 @@ DockPage {
             //! item before laying out and bail out as a no-op, so dragging the
             //! height grip did nothing on device.
             height: root.audioPanelDefaultHeight
-            //! NOTE: keep the constraints fixed while folding/unfolding; only the
-            //! requested height changes. Toggling the minimum/maximum at the same
-            //! time as resize raced the dock layout and occasionally left the
-            //! panel at the wrong height when switching quickly.
-            minimumHeight: root.audioPanelCollapsedHeight
+            //! NOTE: keep the constraints fixed; only the requested height
+            //! changes. Toggling the minimum/maximum at the same time as resize
+            //! raced the dock layout and occasionally left the panel at the
+            //! wrong height when switching quickly.
+            minimumHeight: root.audioPanelMinExpandedHeight
             maximumHeight: root.audioPanelMaxHeight
 
             minimumWidth: root.panelMinDimension
@@ -692,30 +689,22 @@ DockPage {
 
             navigationSection: root.navigationPanelSec(audioPanel.location)
 
+            //! NOTE The audio panel toolbar is a full-width strip that should sit
+            //! directly under the panel tab bar, without the generic dock content
+            //! top margin. Otherwise that 12dp gap reads as extra toolbar height.
+            contentTopMargin: 0
+
             AudioClipPanel {
                 id: audioPanelContent
 
                 navigationSection: audioPanel.navigationSection
                 contentNavigationPanelOrderStart: audioPanel.contentNavigationPanelOrderStart
 
-                Component.onCompleted: {
-                    root.audioPanelCollapsed = collapsed
-                }
-
-                onCollapsedChanged: {
-                    root.audioPanelCollapsed = collapsed
-                    root.applyAudioPanelHeight()
-                }
-
                 onHeightResizeStarted: {
                     root.audioPanelHeightDragStart = root.audioPanelExpandedHeight
                 }
 
                 onHeightResizeRequested: function(deltaY) {
-                    if (root.audioPanelCollapsed) {
-                        return
-                    }
-
                     const maxHeight = root.audioPanelMaxAllowedHeight()
                     const targetHeight = Math.round(Math.max(root.audioPanelMinExpandedHeight,
                                                              Math.min(maxHeight,
@@ -732,10 +721,8 @@ DockPage {
                     target: audioPanel
 
                     function onPanelShown() {
-                        //! NOTE: opening the panel through the top toolbar must always
-                        //! present the waveform (not a previously collapsed strip), and
-                        //! restore the height chosen by the user.
-                        audioPanelContent.collapsed = false
+                        //! NOTE Opening the panel through the top toolbar restores
+                        //! the height chosen by the user.
                         root.applyAudioPanelHeight()
                     }
                 }

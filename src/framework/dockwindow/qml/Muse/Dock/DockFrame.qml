@@ -199,7 +199,7 @@ Rectangle {
 
         anchors.top: tabBar.visible ? tabBar.bottom
                                     : titleBar.visible ? titleBar.bottom : parent.top
-        anchors.topMargin: tabBar.visible ? 12 : 0
+        anchors.topMargin: tabBar.visible ? frameModel.contentTopMargin : 0
         anchors.bottom: parent.bottom
 
         width: parent.width

@@ -31,6 +31,10 @@ FocusScope {
     property alias pressed: clickableArea.containsPress
     property alias hovered: clickableArea.containsMouse
     property bool isIndeterminate: false
+    property int boxSize: 20
+    //! NOTE Off by default so existing dialogs keep their top-aligned layout.
+    //! Toolbar rows set this when they give the checkbox a taller hit target.
+    property bool centerContent: false
 
     property alias text: label.text
     property alias font: label.font
@@ -73,12 +77,13 @@ FocusScope {
     RowLayout {
         id: contentRow
         spacing: 6
+        y: root.centerContent ? Math.round((root.height - height) / 2) : 0
 
         Rectangle {
             id: box
 
-            height: 20
-            width: 20
+            height: root.boxSize
+            width: root.boxSize
 
             opacity: ui.theme.buttonOpacityNormal
 

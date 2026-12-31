@@ -230,6 +230,12 @@ QString DockFrameModel::currentDockUniqueName() const
     return dock ? dock->uniqueName() : QString();
 }
 
+int DockFrameModel::contentTopMargin() const
+{
+    const QVariant margin = currentDockProperty(CONTENT_TOP_MARGIN_PROPERTY);
+    return margin.isValid() ? margin.toInt() : 12;
+}
+
 QVariant DockFrameModel::currentDockContextMenuModel() const
 {
     return currentDockProperty(CONTEXT_MENU_MODEL_PROPERTY);
