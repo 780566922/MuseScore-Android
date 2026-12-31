@@ -47,6 +47,12 @@
 
 #include <QMessageBox>
 #include <QFile>
+#include <QDialogButtonBox>
+#include <QHeaderView>
+#include <QLabel>
+#include <QPushButton>
+#include <QScreen>
+#include <QGuiApplication>
 
 using namespace mu::palette;
 using namespace muse::io;
@@ -157,6 +163,20 @@ CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
     setupUi(this);
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
+#ifdef Q_OS_ANDROID
+    // Android 上没有系统标题栏，补一个对话框内标题，避免用户不知道当前在哪个界面
+    QLabel* titleLabel = new QLabel(muse::qtrc("palette", "Customize kit"), this);
+    QFont titleFont = titleLabel->font();
+    titleFont.setBold(true);
+    titleFont.setPointSizeF(titleFont.pointSizeF() + 2.0);
+    titleLabel->setFont(titleFont);
+    titleLabel->setContentsMargins(0, 0, 0, 4);
+    verticalLayout->insertWidget(0, titleLabel);
+#endif
+
+    // 统一行高，避免带升号音名（如 d♯3）因字体回退把行撑高，列表看起来忽高忽低
+    pitchList->setUniformRowHeights(true);
+
     drumNote->setGridSize(70, 80);
     drumNote->setDrawGrid(false);
     drumNote->setReadOnly(true);
@@ -178,9 +198,27 @@ CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
     connect(shortcut, &QPushButton::clicked, this, &CustomizeKitDialog::defineShortcut);
     connect(loadButton, &QPushButton::clicked, this, &CustomizeKitDialog::load);
     connect(saveButton, &QPushButton::clicked, this, &CustomizeKitDialog::save);
-    pitchList->setColumnWidth(0, 40);
-    pitchList->setColumnWidth(1, 60);
-    pitchList->setColumnWidth(2, 30);
+    pitchList->header()->setStretchLastSection(true);
+    pitchList->setColumnWidth(Column::PITCH, 44);
+    pitchList->setColumnWidth(Column::NOTE, 60);
+    pitchList->setColumnWidth(Column::SHORTCUT, 60);
+
+    if (QAbstractButton* okButton = buttonBox->button(QDialogButtonBox::Ok)) {
+        okButton->setText(muse::qtrc("global", "OK"));
+    }
+    if (QAbstractButton* cancelButton = buttonBox->button(QDialogButtonBox::Cancel)) {
+        cancelButton->setText(muse::qtrc("global", "Cancel"));
+    }
+    if (QAbstractButton* applyButton = buttonBox->button(QDialogButtonBox::Apply)) {
+        applyButton->setText(muse::qtrc("global", "Apply"));
+    }
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QRect available = screen->availableGeometry();
+        const int targetWidth = qMin(760, available.width() - 48);
+        const int targetHeight = qMin(qMax(sizeHint().height(), 520), available.height() - 48);
+        resize(targetWidth, targetHeight);
+    }
 
     StringList validNoteheadRanges = {
         u"Noteheads",
