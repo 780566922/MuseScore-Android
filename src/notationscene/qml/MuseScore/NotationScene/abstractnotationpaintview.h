@@ -306,6 +306,10 @@ private:
     PopupModelType m_currentElementPopupType = PopupModelType::TYPE_UNDEFINED;
     bool m_isContextMenuOpen = false;
 
+    QTimer m_contextMenuLongPressTimer;
+    QPointF m_contextMenuPressPos;
+    bool m_contextMenuLongPressTriggered = false;
+
     muse::RectF m_shadowNoteRect;
 
     QQuickItem* m_playbackCursorItem = nullptr;

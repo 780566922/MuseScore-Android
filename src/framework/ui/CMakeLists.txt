@@ -96,6 +96,8 @@ target_sources(muse_ui PRIVATE
     view/widgetstatestore.cpp
     view/widgetstatestore.h
     view/widgetutils.h
+    view/androiddialogframe.cpp
+    view/androiddialogframe.h
 
     view/internal/widgetdialogadapter.cpp
     view/internal/widgetdialogadapter.h

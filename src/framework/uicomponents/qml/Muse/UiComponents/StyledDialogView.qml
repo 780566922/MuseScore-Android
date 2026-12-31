@@ -64,11 +64,11 @@ DialogView {
 
     contentItem: FocusScope {
         id: rootContainer
-        width: contentBody.width + root.margins * 2
-        height: contentBody.height + root.margins * 2
+        width: contentBody.width + (root.margins + root.frameMargin) * 2
+        height: contentBody.height + (root.margins + root.frameMargin) * 2 + titleBar.height
 
-        implicitWidth: contentBody.implicitWidth + root.margins * 2
-        implicitHeight: contentBody.implicitHeight + root.margins * 2
+        implicitWidth: contentBody.implicitWidth + (root.margins + root.frameMargin) * 2
+        implicitHeight: contentBody.implicitHeight + (root.margins + root.frameMargin) * 2 + titleBar.height
 
         //! NOTE: must to be inside QQuickItem to define a window by parent
         NavigationSection {
@@ -93,23 +93,102 @@ DialogView {
 
         StyledRectangularShadow {
             anchors.fill: contentBackground
-            visible: root.frameless
+            visible: root.frameless || root.frameMargin > 0
             radius: contentBackground.radius
         }
 
         Rectangle {
             id: contentBackground
             anchors.fill: parent
+            anchors.margins: root.frameMargin
             color: ui.theme.backgroundPrimaryColor
-            radius: root.frameless ? 4 : 0
-            border.width: root.frameless ? 1 : 0
+            radius: root.frameless ? 4 : (root.frameMargin > 0 ? 8 : 0)
+            border.width: (root.frameless || root.frameMargin > 0) ? 1 : 0
             border.color: ui.theme.strokeColor
+        }
+
+        //! NOTE Android has no system window decorations. Draw the same
+        // title bar that desktop window managers provide: title, close button,
+        // and drag-to-move. On desktop titleBarHeight is 0 and this is hidden.
+        Rectangle {
+            id: titleBar
+
+            x: root.frameMargin
+            y: root.frameMargin
+            width: parent.width - root.frameMargin * 2
+            height: root.titleBarHeight
+            visible: height > 0
+            color: "transparent"
+            z: 1
+
+            MouseArea {
+                id: titleDragArea
+
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                preventStealing: true
+
+                onPressed: function(mouse) {
+                    var p = titleDragArea.mapToItem(null, mouse.x, mouse.y)
+                    root.beginWindowDrag(Qt.point(p.x, p.y))
+                }
+
+                onReleased: {
+                    root.endWindowDrag()
+                }
+
+                onCanceled: {
+                    root.endWindowDrag()
+                }
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: 14
+                anchors.right: closeButton.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+
+                text: root.title
+                color: ui.theme.fontPrimaryColor
+                font: ui.theme.bodyFont
+                elide: Text.ElideRight
+                wrapMode: Text.NoWrap
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: ui.theme.strokeColor
+            }
+
+            FlatButton {
+                id: closeButton
+
+                anchors.right: parent.right
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+
+                icon: IconCode.CLOSE_X_ROUNDED
+                transparent: true
+                drawFocusBorderInsideRect: true
+
+                navigation.name: "DialogCloseButton"
+                navigation.accessible.name: qsTrc("global", "Close")
+
+                onClicked: {
+                    root.close()
+                }
+            }
         }
 
         Item {
             id: contentBody
             anchors.fill: parent
-            anchors.margins: root.margins
+            anchors.margins: root.margins + root.frameMargin
+            anchors.topMargin: root.margins + root.frameMargin + titleBar.height
 
             implicitWidth: root.contentWidth
             implicitHeight: root.contentHeight

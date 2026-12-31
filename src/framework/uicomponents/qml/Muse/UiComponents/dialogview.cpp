@@ -23,6 +23,7 @@
 #include "dialogview.h"
 
 #include <QApplication>
+#include <QMouseEvent>
 #include <QQuickView>
 #include <QScreen>
 #include <QStyle>
@@ -52,13 +53,21 @@ DialogView::DialogView(QQuickItem* parent)
 
 void DialogView::initView()
 {
+#ifdef Q_OS_ANDROID
+    QQuickWindow::setDefaultAlphaBuffer(true);
+#else
     QQuickWindow::setDefaultAlphaBuffer(m_frameless);
+#endif
 
     WindowView::initView();
 
     m_view->setFlags(Qt::Dialog);
     m_view->setIcon(QIcon(uiConfiguration()->appIconPath().toString()));
 
+#ifdef Q_OS_ANDROID
+    // NOTE: on Android the rounded panel and its shadow are painted by QML
+    m_view->setColor(QColor(Qt::transparent));
+#else
     if (m_frameless) {
         m_view->setColor(QColor(Qt::transparent));
     } else {
@@ -75,6 +84,7 @@ void DialogView::initView()
 
         updateBackgroundColor();
     }
+#endif
 }
 
 void DialogView::beforeOpen()
@@ -137,19 +147,20 @@ void DialogView::updateGeometry()
     dlgRect.moveLeft(referenceRect.x() + (referenceRect.width() - dlgRect.width()) / 2);
     dlgRect.moveTop(referenceRect.y() + (referenceRect.height() - dlgRect.height()) / 2 + DIALOG_WINDOW_FRAME_HEIGHT);
 
-    dlgRect.moveLeft(dlgRect.x());
-    dlgRect.moveTop(dlgRect.y());
-
-    // try to move the dialog if it doesn't fit on the screen
-
-    int titleBarHeight = QApplication::style()->pixelMetric(QStyle::PM_TitleBarHeight);
+    // On Android the title bar is drawn inside the dialog window, so the
+    // system does not reserve extra space above the window for it.
+#ifdef Q_OS_ANDROID
+    const int systemTitleBarHeight = 0;
+#else
+    const int systemTitleBarHeight = QApplication::style()->pixelMetric(QStyle::PM_TitleBarHeight);
+#endif
 
     if (dlgRect.left() <= anchorRect.left()) {
         dlgRect.moveLeft(anchorRect.left() + DIALOG_WINDOW_FRAME_HEIGHT);
     }
 
-    if (dlgRect.top() - titleBarHeight <= anchorRect.top()) {
-        dlgRect.moveTop(anchorRect.top() + titleBarHeight + DIALOG_WINDOW_FRAME_HEIGHT);
+    if (dlgRect.top() - systemTitleBarHeight <= anchorRect.top()) {
+        dlgRect.moveTop(anchorRect.top() + systemTitleBarHeight + DIALOG_WINDOW_FRAME_HEIGHT);
     }
 
     if (dlgRect.right() >= anchorRect.right()) {
@@ -162,20 +173,40 @@ void DialogView::updateGeometry()
 
     // if after moving the dialog does not fit on the screen, then adjust the size of the dialog
     if (!anchorRect.contains(dlgRect)) {
-        anchorRect -= QMargins(DIALOG_WINDOW_FRAME_HEIGHT, DIALOG_WINDOW_FRAME_HEIGHT + titleBarHeight,
+        anchorRect -= QMargins(DIALOG_WINDOW_FRAME_HEIGHT, DIALOG_WINDOW_FRAME_HEIGHT + systemTitleBarHeight,
                                DIALOG_WINDOW_FRAME_HEIGHT, DIALOG_WINDOW_FRAME_HEIGHT);
         dlgRect = anchorRect.intersected(dlgRect);
     }
 
     m_globalPos = dlgRect.topLeft();
 
-    setContentWidth(dlgRect.width());
-    setContentHeight(dlgRect.height());
+    const int margin = frameMargin();
+    setContentWidth(qMax(0, dlgRect.width() - margin * 2));
+    setContentHeight(qMax(0, dlgRect.height() - titleBarHeight() - margin * 2));
 }
 
 QRect DialogView::viewGeometry() const
 {
-    return QRect(m_globalPos.toPoint(), QSize(contentWidth(), contentHeight()));
+    const int margin = frameMargin();
+    return QRect(m_globalPos.toPoint(), QSize(contentWidth() + margin * 2, contentHeight() + titleBarHeight() + margin * 2));
+}
+
+int DialogView::titleBarHeight() const
+{
+#ifdef Q_OS_ANDROID
+    return m_frameless ? 0 : 40;
+#else
+    return 0;
+#endif
+}
+
+int DialogView::frameMargin() const
+{
+#ifdef Q_OS_ANDROID
+    return m_frameless ? 0 : 10;
+#else
+    return 0;
+#endif
 }
 
 void DialogView::repositionWindowIfNeed()
@@ -196,6 +227,38 @@ void DialogView::repositionWindowIfNeed()
 
 bool DialogView::eventFilter(QObject* watched, QEvent* event)
 {
+    if (m_draggingWindow && m_view) {
+        if (event->type() == QEvent::MouseMove) {
+            const QMouseEvent* mouseEvent = static_cast<const QMouseEvent*>(event);
+
+            // NOTE: compute the screen position from the current window position and
+            // the window-local pointer position. Using QMouseEvent::globalPosition()
+            // directly can feed window-move events back into the drag (jitter on
+            // Android touch input when the finger is held still).
+            const QPointF screenPos = QPointF(m_view->position()) + mouseEvent->position();
+            QPoint newPos = (screenPos - m_dragPointInWindow).toPoint();
+
+            if (QScreen* screen = m_view->screen()) {
+                const QRect avail = screen->availableGeometry();
+                const int minVisible = 80;
+                const int maxX = qMax(avail.left(), avail.right() - minVisible);
+                const int minX = qMin(avail.left() - m_view->width() + minVisible, maxX);
+                const int maxY = qMax(avail.top(), avail.bottom() - titleBarHeight());
+                newPos.setX(qBound(minX, newPos.x(), maxX));
+                newPos.setY(qBound(avail.top(), newPos.y(), maxY));
+            }
+
+            if (newPos != m_view->position()) {
+                m_globalPos = QPointF(newPos);
+                m_view->setPosition(newPos);
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease
+                   || event->type() == QEvent::TouchEnd
+                   || event->type() == QEvent::TouchCancel) {
+            m_draggingWindow = false;
+        }
+    }
+
     if (isOpened() && m_view) {
         const QWindow* mainWindowWindow = mainWindow()->qWindow();
         if (watched == mainWindowWindow
@@ -207,6 +270,22 @@ bool DialogView::eventFilter(QObject* watched, QEvent* event)
     }
 
     return WindowView::eventFilter(watched, event);
+}
+
+void DialogView::beginWindowDrag(const QPointF& localPos)
+{
+    if (!m_view) {
+        return;
+    }
+
+    m_draggingWindow = true;
+    m_dragPointInWindow = localPos;
+    m_view->requestActivate();
+}
+
+void DialogView::endWindowDrag()
+{
+    m_draggingWindow = false;
 }
 
 QString DialogView::title() const

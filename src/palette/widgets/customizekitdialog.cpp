@@ -163,17 +163,6 @@ CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
     setupUi(this);
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
-#ifdef Q_OS_ANDROID
-    // Android 上没有系统标题栏，补一个对话框内标题，避免用户不知道当前在哪个界面
-    QLabel* titleLabel = new QLabel(muse::qtrc("palette", "Customize kit"), this);
-    QFont titleFont = titleLabel->font();
-    titleFont.setBold(true);
-    titleFont.setPointSizeF(titleFont.pointSizeF() + 2.0);
-    titleLabel->setFont(titleFont);
-    titleLabel->setContentsMargins(0, 0, 0, 4);
-    verticalLayout->insertWidget(0, titleLabel);
-#endif
-
     // 统一行高，避免带升号音名（如 d♯3）因字体回退把行撑高，列表看起来忽高忽低
     pitchList->setUniformRowHeights(true);
 

@@ -45,6 +45,8 @@ class DialogView : public WindowView
     Q_PROPERTY(bool resizable READ resizable WRITE setResizable NOTIFY resizableChanged)
     Q_PROPERTY(bool alwaysAboveApp READ alwaysAboveApp WRITE setAlwaysAboveApp NOTIFY alwaysAboveAppChanged)
     Q_PROPERTY(QVariantMap ret READ ret WRITE setRet NOTIFY retChanged)
+    Q_PROPERTY(int titleBarHeight READ titleBarHeight NOTIFY framelessChanged)
+    Q_PROPERTY(int frameMargin READ frameMargin NOTIFY framelessChanged)
 
     ContextInject<IApplication> application = { this };
     ContextInject<ui::IWindowsController> windowsController = { this };
@@ -75,11 +77,16 @@ public:
     void setRet(QVariantMap ret);
     void setRetCode(Ret::Code code);
 
+    int titleBarHeight() const;
+    int frameMargin() const;
+
     Q_INVOKABLE void show();
     Q_INVOKABLE void hide();
     Q_INVOKABLE void raise();
     Q_INVOKABLE void accept();
     Q_INVOKABLE void reject(int code = -1);
+    Q_INVOKABLE void beginWindowDrag(const QPointF& localPos);
+    Q_INVOKABLE void endWindowDrag();
 
 signals:
     void titleChanged(QString title);
@@ -109,5 +116,7 @@ private:
     bool m_frameless = false;
     bool m_alwaysAboveApp = false;
     QVariantMap m_ret;
+    bool m_draggingWindow = false;
+    QPointF m_dragPointInWindow;
 };
 }

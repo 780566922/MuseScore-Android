@@ -30,6 +30,7 @@
 #include "appfactory.h"
 #include "internal/commandlineparser.h"
 #include "global/iapplication.h"
+#include "ui/view/androiddialogframe.h"
 
 #include "muse_framework_config.h"
 #include "app_config.h"
@@ -176,6 +177,10 @@ int main(int argc, char** argv)
 
     CmdOptions opt;
     opt.runMode = IApplication::RunMode::GuiApp;
+#endif
+
+#ifdef Q_OS_ANDROID
+    muse::ui::installAndroidDialogFrames();
 #endif
 
     AppFactory f;

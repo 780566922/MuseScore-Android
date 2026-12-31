@@ -23,6 +23,7 @@
 
 #include <QCursor>
 #include <QFileInfo>
+#include <QLineF>
 #include <QUrl>
 #include <QPainter>
 #include <QMimeData>
@@ -89,6 +90,18 @@ AbstractNotationPaintView::AbstractNotationPaintView(QQuickItem* parent)
     m_enableAutoScrollTimer.setSingleShot(true);
     connect(&m_enableAutoScrollTimer, &QTimer::timeout, this, [this]() {
         m_autoScrollEnabled = true;
+    });
+
+    //! NOTE Touch screens have no right mouse button. Holding a finger still on
+    //! the score for a moment opens the same context menu as a desktop right click.
+    m_contextMenuLongPressTimer.setSingleShot(true);
+    m_contextMenuLongPressTimer.setInterval(550);
+    connect(&m_contextMenuLongPressTimer, &QTimer::timeout, this, [this]() {
+        if (m_isContextMenuOpen || !m_inputController || isNoteEnterMode()) {
+            return;
+        }
+        m_contextMenuLongPressTriggered = true;
+        showContextMenu(m_inputController->selectionType(), m_contextMenuPressPos);
     });
 }
 
@@ -1270,14 +1283,33 @@ void AbstractNotationPaintView::mousePressEvent(QMouseEvent* event)
     TRACEFUNC;
     forceFocusIn();
 
+    m_contextMenuLongPressTimer.stop();
+    m_contextMenuLongPressTriggered = false;
+
     if (isInited()) {
         m_inputController->mousePressEvent(event);
     }
+
+#ifdef Q_OS_ANDROID
+    if (isInited() && !m_readonly && event->button() == Qt::LeftButton && !isNoteEnterMode()) {
+        m_contextMenuPressPos = event->position();
+        m_contextMenuLongPressTimer.start();
+    }
+#endif
 }
 
 void AbstractNotationPaintView::mouseMoveEvent(QMouseEvent* event)
 {
     TRACEFUNC;
+    if (m_contextMenuLongPressTriggered) {
+        return;
+    }
+
+    if (m_contextMenuLongPressTimer.isActive()
+        && QLineF(m_contextMenuPressPos, event->position()).length() > 12.0) {
+        m_contextMenuLongPressTimer.stop();
+    }
+
     if (isInited()) {
         m_inputController->mouseMoveEvent(event);
     }
@@ -1287,6 +1319,7 @@ void AbstractNotationPaintView::mouseDoubleClickEvent(QMouseEvent* event)
 {
     TRACEFUNC;
     forceFocusIn();
+    m_contextMenuLongPressTimer.stop();
 
     if (isInited()) {
         m_inputController->mouseDoubleClickEvent(event);
@@ -1295,6 +1328,13 @@ void AbstractNotationPaintView::mouseDoubleClickEvent(QMouseEvent* event)
 
 void AbstractNotationPaintView::mouseReleaseEvent(QMouseEvent* event)
 {
+    m_contextMenuLongPressTimer.stop();
+
+    if (m_contextMenuLongPressTriggered) {
+        m_contextMenuLongPressTriggered = false;
+        return;
+    }
+
     if (isInited()) {
         m_inputController->mouseReleaseEvent(event);
     }
