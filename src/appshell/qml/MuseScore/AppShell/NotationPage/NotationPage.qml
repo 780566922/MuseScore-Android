@@ -104,7 +104,7 @@ DockPage {
 
     readonly property int horizontalPanelMinHeight: 100
     readonly property int horizontalPanelMaxHeight: 520
-    readonly property int audioPanelDefaultHeight: 160
+    readonly property int audioPanelDefaultHeight: 196
     readonly property int audioPanelCollapsedHeight: 40
     readonly property int audioPanelMinExpandedHeight: 120
     //! NOTE: allow the waveform to grow tall on Android as well, so quiet or

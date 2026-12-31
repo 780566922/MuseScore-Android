@@ -34,6 +34,7 @@
 #include "actions/iactionsdispatcher.h"
 #include "audio/common/audiotypes.h"
 #include "context/iglobalcontext.h"
+#include "iinteractive.h"
 
 #include "notation/iaudioclipwaveprovider.h"
 #include "playback/iplaybackcontroller.h"
@@ -88,6 +89,7 @@ class AudioClipTrackView : public QQuickPaintedItem, public muse::Contextable, p
     muse::ContextInject<context::IGlobalContext> globalContext = { this };
     muse::ContextInject<playback::IPlaybackController> playbackController = { this };
     muse::ContextInject<muse::actions::IActionsDispatcher> actionsDispatcher = { this };
+    muse::ContextInject<muse::IInteractive> interactive = { this };
 
 public:
     explicit AudioClipTrackView(QQuickItem* parent = nullptr);
@@ -131,6 +133,9 @@ public:
 
     Q_INVOKABLE void removeClip();
     Q_INVOKABLE void importAudio();
+    //! NOTE Turning compression back on can make the project much larger and
+    //! the first save slower, so ask for confirmation before changing it.
+    Q_INVOKABLE void requestCompressAudioClipEnabled(bool enabled);
 
 signals:
     void hasClipChanged();

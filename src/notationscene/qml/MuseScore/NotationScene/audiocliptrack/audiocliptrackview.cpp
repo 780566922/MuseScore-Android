@@ -37,6 +37,7 @@
 #include "notation/inotation.h"
 #include "notation/inotationplayback.h"
 #include "notation/inotationelements.h" // IWYU pragma: keep
+#include "translation.h"
 
 using namespace mu;
 using namespace mu::notation;
@@ -260,6 +261,36 @@ void AudioClipTrackView::setCompressAudioClipEnabled(bool enabled)
         waveProvider()->setCompressAudioClip(enabled);
     }
     emit compressAudioClipEnabledChanged();
+}
+
+void AudioClipTrackView::requestCompressAudioClipEnabled(bool enabled)
+{
+    if (compressAudioClipEnabled() == enabled) {
+        return;
+    }
+
+    if (!enabled) {
+        setCompressAudioClipEnabled(false);
+        return;
+    }
+
+    const std::string title = muse::trc("notation", "将音频打包到工程文件里");
+    const std::string text = muse::trc("notation",
+                                       "开启后，伴奏音频会打包进工程文件，工程文件体积会显著增大（可能达到十几 MB 甚至更大），首次保存也可能比关闭时慢一些。\n\n确定要开启吗？");
+
+    if (interactive()) {
+        interactive()->question(title, text, {
+            muse::IInteractive::Button::Yes, muse::IInteractive::Button::No
+        }, muse::IInteractive::Button::No)
+        .onResolve(this, [this](const muse::IInteractive::Result& res) {
+            if (res.isButton(muse::IInteractive::Button::Yes)) {
+                setCompressAudioClipEnabled(true);
+            }
+        });
+        return;
+    }
+
+    setCompressAudioClipEnabled(true);
 }
 
 bool AudioClipTrackView::hasClip() const
