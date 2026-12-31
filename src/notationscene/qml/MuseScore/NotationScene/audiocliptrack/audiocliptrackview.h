@@ -132,6 +132,10 @@ public:
     Q_INVOKABLE void zoomIn();
     Q_INVOKABLE void zoomOut();
     Q_INVOKABLE void zoomToFit();
+    //! NOTE Bring the playhead back to the middle of the track and resume
+    //! following it. After the user pans the waveform during playback the view
+    //! deliberately stops following; this is the explicit way back.
+    Q_INVOKABLE void returnToPlayhead();
 
     //! NOTE Pinching on a touch screen zooms the track about the point between
     //! the two fingers; one finger pans or picks the playhead, and holding it

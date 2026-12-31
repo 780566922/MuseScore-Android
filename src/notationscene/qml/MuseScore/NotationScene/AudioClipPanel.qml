@@ -114,34 +114,101 @@ Item {
                 }
             }
 
-            CheckBox {
-                id: packToggle
+            //! NOTE Both saving options live behind one gear instead of
+            //! stretching the toolbar with two long checkboxes. Putting them
+            //! together also makes clear they only affect how audio is stored
+            //! in the project, not how it is played right now.
+            FlatButton {
+                id: audioSettingsButton
 
-                height: 26
-                Layout.preferredHeight: 26
-                boxSize: 18
-                centerContent: true
                 visible: track.hasClip
-                text: qsTrc("notation", "将音频保存到工程文件里")
-                checked: track.packAudioClipEnabled
-                onClicked: {
-                    track.requestPackAudioClipEnabled(!checked)
-                }
-            }
-
-            //! NOTE Secondary option: only applies while the audio is packed.
-            CheckBox {
-                id: compressToggle
-
+                width: height
                 height: 26
+                Layout.preferredWidth: 26
                 Layout.preferredHeight: 26
-                boxSize: 18
-                centerContent: true
-                visible: track.hasClip && track.packAudioClipEnabled
-                text: qsTrc("notation", "压缩音频")
-                checked: track.compressAudioClipEnabled
+                transparent: true
+                icon: IconCode.SETTINGS_COG
+                iconFont: ui.theme.toolbarIconsFont
+                toolTipTitle: qsTrc("notation", "伴奏保存设置")
+                accessible.name: qsTrc("notation", "伴奏保存设置")
+
                 onClicked: {
-                    track.compressAudioClipEnabled = !checked
+                    audioSettingsPopup.toggleOpened()
+                }
+
+                StyledPopupView {
+                    id: audioSettingsPopup
+
+                    anchorItem: ui.rootItem
+                    contentWidth: 380
+                    contentHeight: audioSettingsColumn.implicitHeight + 32
+                    placementPolicies: PopupView.PreferBelow
+                    openPolicies: PopupView.NoActivateFocus
+
+                    ColumnLayout {
+                        id: audioSettingsColumn
+
+                        anchors.fill: parent
+                        spacing: 6
+
+                        StyledTextLabel {
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: 4
+                            text: qsTrc("notation", "伴奏保存")
+                            font: ui.theme.largeBodyBoldFont
+                            horizontalAlignment: Text.AlignLeft
+                        }
+
+                        CheckBox {
+                            id: packToggle
+
+                            Layout.fillWidth: true
+                            height: 28
+                            boxSize: 18
+                            text: qsTrc("notation", "将音频保存到工程文件里")
+                            checked: track.packAudioClipEnabled
+                            onClicked: {
+                                track.requestPackAudioClipEnabled(!checked)
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 26
+                            Layout.bottomMargin: 8
+                            text: qsTrc("notation", "打开：伴奏会存进工程文件，换设备打开也有声音。\n关闭：只在工程里记录音频位置。")
+                            color: ui.theme.fontPrimaryColor
+                            opacity: 0.72
+                            font: ui.theme.bodyFont
+                            wrapMode: Text.WordWrap
+                        }
+
+                        CheckBox {
+                            id: compressToggle
+
+                            Layout.fillWidth: true
+                            height: 28
+                            boxSize: 18
+                            enabled: track.packAudioClipEnabled
+                            text: qsTrc("notation", "压缩音频（减小工程体积）")
+                            checked: track.compressAudioClipEnabled
+                            onClicked: {
+                                if (enabled) {
+                                    track.compressAudioClipEnabled = !checked
+                                }
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 26
+                            text: qsTrc("notation", "只在保存到工程文件时生效：把嵌入的音频转成更小的 AAC，工程文件会明显变小。不会改动你原来的音频文件。")
+                            color: ui.theme.fontPrimaryColor
+                            opacity: 0.72
+                            font: ui.theme.bodyFont
+                            wrapMode: Text.WordWrap
+                        }
+                    }
                 }
             }
         }
@@ -234,6 +301,24 @@ Item {
             spacing: 4
 
             visible: track.hasClip
+
+            FlatButton {
+                id: returnToPlayheadButton
+
+                height: 26
+                Layout.preferredHeight: 26
+                transparent: true
+                orientation: Qt.Horizontal
+                icon: IconCode.PLAYHEAD
+                iconFont: ui.theme.toolbarIconsFont
+                text: qsTrc("notation", "回到播放头")
+                toolTipTitle: qsTrc("notation", "把波形移回播放头位置")
+                accessible.name: qsTrc("notation", "回到播放头")
+
+                onClicked: {
+                    track.returnToPlayhead()
+                }
+            }
 
             FlatButton {
                 icon: IconCode.ZOOM_OUT

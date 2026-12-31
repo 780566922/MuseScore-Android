@@ -161,8 +161,14 @@ void AudioClipTrackView::componentComplete()
 
         if (auto state = globalContext()->playbackState()) {
             state->playbackPositionChanged().onReceive(this, [this](const muse::audio::secs_t secs) {
+                const double nowNs = m_elapsedTimer.nsecsElapsed();
+                const double expectedSecs = m_lastPlaybackPosition
+                                            + (nowNs - m_lastPlaybackPositionUpdateTimeNs) / 1e9;
+                const bool jumpedWhilePlaying = m_playbackCursorTimer.isActive()
+                                                && std::abs(secs - expectedSecs) > 0.25;
+
                 m_lastPlaybackPosition = secs;
-                m_lastPlaybackPositionUpdateTimeNs = m_elapsedTimer.nsecsElapsed();
+                m_lastPlaybackPositionUpdateTimeNs = nowNs;
 
                 //! NOTE Nothing is carrying the playhead along by the clock while
                 //! the score is stopped, so a seek from anywhere else - the score
@@ -174,6 +180,15 @@ void AudioClipTrackView::componentComplete()
                     //! repainted and, if it left the view, scrolled back into
                     //! sight right away rather than waiting for a play.
                     m_followPlayback = true;
+                    ensurePlaybackTickVisible(m_playbackTick);
+                    syncPlaybackCursorItem();
+                } else if (jumpedWhilePlaying) {
+                    //! NOTE Tapping a measure in the score while playing is also
+                    //! a jump rather than normal playback progress. Resume
+                    //! following the playhead there, just like clicking a bar in
+                    //! the track does, instead of leaving the panned view stuck.
+                    m_followPlayback = true;
+                    syncPlaybackTick();
                     ensurePlaybackTickVisible(m_playbackTick);
                     syncPlaybackCursorItem();
                 }
@@ -308,6 +323,15 @@ void AudioClipTrackView::rebuild()
     //! it is the middle of what was in view that is held still. A newly loaded or
     //! replaced clip is the exception: it is opened at the default zoomed-in view
     //! around the first eight seconds so the clip can be lined up straight away.
+    if (!m_wave.isValid()) {
+        //! NOTE Forgetting the previous clip here means importing the same audio
+        //! again starts from the default first-eight-seconds view instead of
+        //! inheriting wherever the removed clip had last been panned or zoomed.
+        m_viewInitialised = false;
+        m_clipSource.clear();
+        m_clipTotalSec = 0.0;
+    }
+
     const bool firstTime = !m_viewInitialised;
     const std::string clipSource = m_wave.isValid() ? m_wave.sourceName : std::string();
     const bool newClip = m_wave.isValid() && (firstTime
@@ -1688,6 +1712,32 @@ void AudioClipTrackView::ensurePlaybackTickVisible(int tick)
     const double from = double(tick) - span * 0.15;
 
     setViewRange(int(std::lround(from)), int(std::lround(from + span)));
+}
+
+void AudioClipTrackView::returnToPlayhead()
+{
+    if (!m_wave.isValid()) {
+        return;
+    }
+
+    const auto state = globalContext() ? globalContext()->playbackState() : nullptr;
+    const bool playing = state && state->playbackStatus() == muse::audio::PlaybackStatus::Running;
+    if (!playing) {
+        //! NOTE While playing, m_playbackTick is already kept fresh at the
+        //! cursor timer's rate. When stopped, take the exact position from the
+        //! playback state so a fresh seek elsewhere is honoured immediately.
+        syncPlaybackTick();
+    }
+
+    m_followPlayback = true;
+
+    const double span = double(m_viewToTick - m_viewFromTick);
+    if (span > 0.0) {
+        const double from = double(m_playbackTick) - span * 0.5;
+        setViewRange(int(std::lround(from)), int(std::lround(from + span)));
+    }
+
+    syncPlaybackCursorItem();
 }
 
 void AudioClipTrackView::removeClip()

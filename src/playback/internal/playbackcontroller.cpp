@@ -1506,8 +1506,9 @@ muse::Ret PlaybackController::attachAudioClip(const muse::io::path_t& path)
     clip.fileName = muse::io::filename(path).toString();
     clip.sourcePath = muse::String::fromQString(path.toQString());
     if (previousName != clip.fileName) {
-        // A newly chosen file must not inherit the trim offsets of the one it
-        // replaces: they were meaningful only for the old audio.
+        // A newly chosen file must not inherit the alignment or trim offsets of
+        // the one it replaces: they were meaningful only for the old audio.
+        clip.startTick = 0;
         clip.inOffset = 0.0;
         clip.outOffset = -1.0;
     }
