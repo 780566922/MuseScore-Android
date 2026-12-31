@@ -302,11 +302,13 @@ Item {
 
         backgroundColor: ui.theme.backgroundPrimaryColor
         clipColor: ui.theme.accentColor
-        waveColor: ui.theme.fontPrimaryColor
+        // Medium blue for the wave, clearly apart from the neutral grid and
+        // the dark measure numbers on the ruler strip.
+        waveColor: Qt.darker(ui.theme.accentColor, 1.55)
         barLineColor: Qt.rgba(ui.theme.fontPrimaryColor.r, ui.theme.fontPrimaryColor.g,
-                              ui.theme.fontPrimaryColor.b, 0.62)
+                              ui.theme.fontPrimaryColor.b, 0.55)
         beatLineColor: Qt.rgba(ui.theme.fontPrimaryColor.r, ui.theme.fontPrimaryColor.g,
-                               ui.theme.fontPrimaryColor.b, 0.36)
+                               ui.theme.fontPrimaryColor.b, 0.20)
         markerColor: ui.theme.accentColor
         labelColor: ui.theme.fontPrimaryColor
         playbackCursorColor: ui.theme.accentColor

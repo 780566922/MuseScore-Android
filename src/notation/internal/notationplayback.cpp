@@ -261,6 +261,11 @@ muse::async::Channel<muse::audio::secs_t> NotationPlayback::totalPlayTimeChanged
     return m_totalPlayTimeChanged;
 }
 
+bool NotationPlayback::isPlayRepeatsEnabled() const
+{
+    return m_playbackModel.isPlayRepeatsEnabled();
+}
+
 muse::audio::secs_t NotationPlayback::playedTickToSec(tick_t tick) const
 {
     return score() ? score()->utick2utime(tick) : 0.0;
@@ -273,6 +278,29 @@ tick_t NotationPlayback::secToPlayedTick(muse::audio::secs_t sec) const
     }
 
     return score()->utime2utick(sec);
+}
+
+tick_t NotationPlayback::rawTickAtPlayedTick(tick_t tick) const
+{
+    if (!score()) {
+        return tick;
+    }
+
+    const RepeatList& repeatList = score()->repeatList(m_playbackModel.isPlayRepeatsEnabled());
+    if (repeatList.empty()) {
+        return tick;
+    }
+
+    //! NOTE utick2tick() asserts on a tick past the last played measure, and a
+    //! clip can be dragged past the end of the score. Continue in the last
+    //! measure's raw ticks instead, which is how a clip past the end is stored.
+    const int totalTicks = repeatList.ticks();
+    if (tick >= totalTicks) {
+        const RepeatSegment* last = repeatList.back();
+        return last->endTick() + (tick - totalTicks);
+    }
+
+    return repeatList.utick2tick(tick);
 }
 
 tick_t NotationPlayback::secToTick(muse::audio::secs_t sec) const

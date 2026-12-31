@@ -189,6 +189,7 @@ private:
     double contentSpan() const;
     double ticksPerPixel() const;
 
+    double rulerHeight() const;
     double xForTick(double tick) const;
     double tickForX(double x) const;
 
@@ -219,6 +220,10 @@ private:
     //! how a place picked out on the track becomes the place play starts at.
     void seekToTick(int tick);
 
+    //! Ticks on the track are played (unrolled) ticks; the project stores the
+    //! clip position as a written score tick, so moving the clip converts back.
+    int rawTickForPlayedTick(int tick) const;
+
     AudioClipWave m_wave;
 
     //! NOTE The tick the score runs over, with room either side of it for an end
@@ -241,13 +246,13 @@ private:
     std::vector<int> m_barNumbers;
     std::vector<int> m_beatTicks;
 
-    QColor m_backgroundColor = QColor(38, 38, 38);
-    QColor m_clipColor = QColor(26, 118, 214);
-    QColor m_waveColor = QColor(96, 176, 255);
-    QColor m_barLineColor = QColor(150, 150, 150);
-    QColor m_beatLineColor = QColor(85, 85, 85);
+    QColor m_backgroundColor = QColor(245, 245, 246);
+    QColor m_clipColor = QColor(112, 175, 234);
+    QColor m_waveColor = QColor(72, 113, 151);
+    QColor m_barLineColor = QColor(58, 64, 84, 150);
+    QColor m_beatLineColor = QColor(58, 64, 84, 55);
     QColor m_markerColor = QColor(224, 96, 96);
-    QColor m_labelColor = QColor(170, 170, 170);
+    QColor m_labelColor = QColor(28, 32, 48);
     QColor m_playbackCursorColor = QColor(76, 175, 80);
 
     DragMode m_dragMode = DragMode::None;

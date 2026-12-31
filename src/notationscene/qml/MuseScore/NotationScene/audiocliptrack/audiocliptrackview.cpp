@@ -27,6 +27,7 @@
 #include <QtGui/qevent.h>
 
 #include "engraving/dom/measure.h"
+#include "engraving/dom/repeatlist.h"
 #include "engraving/dom/tempo.h"
 #include "engraving/dom/score.h"
 #include "engraving/types/constants.h"
@@ -164,37 +165,61 @@ void AudioClipTrackView::rebuild()
 
     const INotationPtr notation = globalContext() ? globalContext()->currentNotation() : nullptr;
     const Score* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
+    const INotationPlaybackPtr playback = notation && notation->masterNotation()
+                                          ? notation->masterNotation()->playback()
+                                          : nullptr;
     const Measure* lastMeasure = score ? score->lastMeasureMM() : nullptr;
 
     m_scoreEndTick = lastMeasure ? lastMeasure->endTick().ticks() : 0;
 
-    //! NOTE Where the measures and the beats fall is asked of the score once,
-    //! here, and written down. Nothing is asked of it while the clip is being
-    //! dragged, which is what keeps the drag up with the pointer.
-    int barNo = 0;
-    for (const Measure* measure = score ? score->firstMeasureMM() : nullptr; measure; measure = measure->nextMeasureMM()) {
-        const int from = measure->tick().ticks();
-        const int to = measure->endTick().ticks();
+    //! NOTE The track is laid out on the same unrolled timeline that is played:
+    //! a repeated measure appears once for every pass, with its own number, so
+    //! after measure 9 the grid can read 2 again instead of marching on to 10.
+    //! Nothing is asked of the score while the clip is dragged, which is what
+    //! keeps the drag up with the pointer.
+    if (score) {
+        const bool expandRepeats = playback ? playback->isPlayRepeatsEnabled() : true;
+        const RepeatList& repeatList = score->repeatList(expandRepeats);
 
-        m_barTicks.push_back(from);
-        ++barNo;
-        m_barNumbers.push_back(barNo);
+        int playedEndTick = 0;
+        for (const RepeatSegment* segment : repeatList) {
+            int utick = segment->utick;
+            for (const Measure* measure : segment->measureList()) {
+                int measureTicks = measure->ticks().ticks();
+                if (measureTicks <= 0) {
+                    measureTicks = measure->endTick().ticks() - measure->tick().ticks();
+                }
 
-        //! NOTE A beat is a beat of the time signature: an eighth in 6/8, say,
-        //! and a quarter in 4/4. A measure that has not been given one is drawn
-        //! in quarters, the way it is read.
-        const Fraction timeSig = measure->timesig();
-        const int ticksPerBeat = timeSig.denominator() > 1
-                                 ? std::max(TICKS_PER_WHOLE_NOTE / timeSig.denominator(), MIN_TICKS_PER_BEAT)
-                                 : Constants::DIVISION;
+                const int from = utick;
+                const int to = utick + measureTicks;
+                utick = to;
 
-        for (int beat = from + ticksPerBeat; beat < to; beat += ticksPerBeat) {
-            m_beatTicks.push_back(beat);
+                m_barTicks.push_back(from);
+                m_barNumbers.push_back(measure->no() + 1);
+
+                //! NOTE A beat is a beat of the time signature: an eighth in 6/8,
+                //! say, and a quarter in 4/4. A measure that has not been given one
+                //! is drawn in quarters, the way it is read.
+                const Fraction timeSig = measure->timesig();
+                const int ticksPerBeat = timeSig.denominator() > 1
+                                         ? std::max(TICKS_PER_WHOLE_NOTE / timeSig.denominator(), MIN_TICKS_PER_BEAT)
+                                         : Constants::DIVISION;
+
+                for (int beat = from + ticksPerBeat; beat < to; beat += ticksPerBeat) {
+                    m_beatTicks.push_back(beat);
+                }
+            }
+
+            playedEndTick = std::max(playedEndTick, utick);
+        }
+
+        if (playedEndTick > 0) {
+            m_scoreEndTick = playedEndTick;
         }
     }
 
-    // The end of the score is drawn as a bar line too, but it is a boundary,
-    // not another bar, so it gets no bar number.
+    // The end of the played score is drawn as a bar line too, but it is a
+    // boundary, not another bar, so it gets no bar number.
     if (!m_barTicks.empty()) {
         m_barTicks.push_back(m_scoreEndTick);
     }
@@ -359,6 +384,15 @@ double AudioClipTrackView::ticksPerPixel() const
     return double(m_viewToTick - m_viewFromTick) / double(width());
 }
 
+double AudioClipTrackView::rulerHeight() const
+{
+    if (height() < 40.0) {
+        return 0.0;
+    }
+
+    return std::clamp(height() * 0.085, 18.0, 26.0);
+}
+
 double AudioClipTrackView::xForTick(double tick) const
 {
     const double span = double(m_viewToTick - m_viewFromTick);
@@ -434,17 +468,19 @@ void AudioClipTrackView::applyDefaultClipView()
     }
 
     const INotationPtr notation = globalContext() ? globalContext()->currentNotation() : nullptr;
-    const Score* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
-    const TempoMap* tempoMap = score ? score->tempomap() : nullptr;
-    if (!tempoMap) {
+    const INotationPlaybackPtr playback = notation && notation->masterNotation()
+                                          ? notation->masterNotation()->playback()
+                                          : nullptr;
+    if (!playback) {
         zoomToFit();
         return;
     }
 
     //! NOTE The default view starts where the score begins, or where the clip
     //! begins if it has been placed after the first measure. Eight seconds of
-    //! audio are shown from there, converted through the score's own tempo map so
-    //! that the span is right at any tempo and through tempo changes too.
+    //! played time are shown from there, converted on the same unrolled
+    //! timeline the grid uses so the span is right at any tempo and through
+    //! repeats too.
     const int fromTick = std::max(0, m_wave.startTick);
     if (m_wave.totalSec <= DEFAULT_AUDIO_VIEW_SECONDS + 0.01) {
         const int toTick = std::max(fromTick + 1, m_wave.endTick);
@@ -456,13 +492,11 @@ void AudioClipTrackView::applyDefaultClipView()
         return;
     }
 
-    const double fromSec = tempoMap->tick2time(fromTick);
-    const int toTick = tempoMap->time2tick(fromSec + DEFAULT_AUDIO_VIEW_SECONDS);
-    if (toTick <= fromTick) {
-        zoomToFit();
-        return;
-    }
-
+    const int anchorTick = std::clamp(fromTick, 0, std::max(0, m_scoreEndTick));
+    const double anchorSec = playback->playedTickToSec(anchorTick);
+    const int anchorToTick = playback->secToPlayedTick(anchorSec + DEFAULT_AUDIO_VIEW_SECONDS);
+    const int viewSpan = std::max(1, anchorToTick - anchorTick);
+    const int toTick = fromTick + viewSpan;
     setViewRange(fromTick, toTick);
 }
 
@@ -627,6 +661,7 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
         return;
     }
 
+    const double top = rulerHeight();
     const double clipStart = double(m_wave.startTick) + double(m_dragDeltaTicks);
     const double clipEnd = double(m_wave.endTick) + double(m_dragDeltaTicks);
 
@@ -635,24 +670,38 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
 
     if (right > left) {
         QColor fill = m_clipColor;
-        fill.setAlpha(m_dragMode == DragMode::MoveClip ? 90 : 60);
+        fill.setAlpha(m_dragMode == DragMode::MoveClip ? 70 : 36);
 
         painter->setPen(Qt::NoPen);
         painter->setBrush(fill);
-        painter->drawRect(QRectF(left, 0.0, right - left, height()));
+        painter->drawRect(QRectF(left, top, right - left, height() - top));
 
-        painter->setPen(QPen(m_clipColor, 1.0));
+        QColor border = m_clipColor;
+        border.setAlpha(190);
+        painter->setPen(QPen(border, 1.4));
         painter->setBrush(Qt::NoBrush);
-        painter->drawRect(QRectF(left, 0.0, right - left, height()));
+        painter->drawRect(QRectF(left, top, right - left, height() - top));
     }
 
     paintWave(painter, clipStart, clipEnd);
 
+    //! NOTE A slim ruler strip across the top of the track carries the measure
+    //! numbers, the way Guitar Pro's track view does: the numbers sit on their
+    //! own quiet band instead of on top of the wave, so they stay legible even
+    //! where the wave is loud.
+    if (top > 0.0) {
+        QColor rulerTint = m_clipColor;
+        rulerTint.setAlpha(24);
+        painter->fillRect(QRectF(0.0, 0.0, width(), top), rulerTint);
+        painter->setPen(QPen(m_beatLineColor, 1.0));
+        painter->drawLine(QPointF(0.0, top), QPointF(width(), top));
+    }
+
     //! NOTE The beat and bar grid sits over the wave, so it can still be read
-    //! across the loudest parts of the clip. Beats are dashed, bars are a
-    //! little heavier so the two are told apart at a glance.
-    paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, 0.0, Qt::CustomDashLine);
-    paintMarks(painter, m_barTicks, m_barLineColor, 2.0, 0.0);
+    //! across the loudest parts of the clip. Beats are dashed and kept below the
+    //! ruler; bars are a little heavier and run through it as separators.
+    paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, top + 1.0, Qt::CustomDashLine);
+    paintMarks(painter, m_barTicks, m_barLineColor, 1.7, 0.0);
     paintBarNumbers(painter);
 
     //! NOTE An end of the clip that has been slid off the score is neither drawn
@@ -696,7 +745,7 @@ void AudioClipTrackView::paintMarks(QPainter* painter, const std::vector<int>& t
             continue;
         }
 
-        lines.append(QLineF(x, inset, x, height() - inset));
+        lines.append(QLineF(x, inset, x, height()));
         lastX = x;
     }
 
@@ -721,15 +770,21 @@ void AudioClipTrackView::paintBarNumbers(QPainter* painter) const
         return;
     }
 
+    const double ruler = rulerHeight();
+    if (ruler < 10.0) {
+        return;
+    }
+
     //! NOTE Too many numbers to tell apart is worse than none, so they are only
     //! written where there is room between one bar line and the next to read them.
-    const double leastGap = 24.0;
+    const double leastGap = 22.0;
 
     const auto first = std::lower_bound(m_barTicks.begin(), m_barTicks.end(), m_viewFromTick);
     const size_t firstIndex = size_t(std::distance(m_barTicks.begin(), first));
 
     QFont font = painter->font();
-    font.setPixelSize(9);
+    font.setPixelSize(int(std::clamp(ruler * 0.58, 9.0, 12.0)));
+    font.setWeight(QFont::DemiBold);
     painter->setFont(font);
     painter->setPen(m_labelColor);
 
@@ -749,8 +804,8 @@ void AudioClipTrackView::paintBarNumbers(QPainter* painter) const
 
         lastX = x;
 
-        painter->drawText(QRectF(x + 2.0, 1.0, 40.0, height() * 0.5),
-                          Qt::AlignLeft | Qt::AlignTop, QString::number(m_barNumbers[index]));
+        painter->drawText(QRectF(x + 4.0, 0.0, 80.0, ruler),
+                          Qt::AlignLeft | Qt::AlignVCenter, QString::number(m_barNumbers[index]));
     }
 }
 
@@ -762,13 +817,15 @@ void AudioClipTrackView::buildWavePaths(double clipStart, double clipEnd)
         return;
     }
 
-    const double centerY = height() * 0.5;
+    const double top = rulerHeight();
+    const double waveHeight = std::max(1.0, height() - top);
+    const double centerY = top + waveHeight * 0.5;
     //! NOTE The wave is scaled by the loudest point in the whole clip, so that
-    //! peak reaches the top and bottom edges and every other point keeps its
-    //! proportion. Read straight from the clip envelope, it does not move with
-    //! the mixer or the clip gain: this is how loud the clip is, not how loud
-    //! it is being played.
-    const double maxAmplitude = std::max(height() * 0.5 - 1.0, 1.0);
+    //! peak reaches the top and bottom edges of the wave area and every other
+    //! point keeps its proportion. Read straight from the clip envelope, it does
+    //! not move with the mixer or the clip gain: this is how loud the clip is,
+    //! not how loud it is being played.
+    const double maxAmplitude = std::max(waveHeight * 0.5 - 1.0, 1.0);
     const double minAmplitude = 0.75;
 
     double dataMax = 0.0;
@@ -839,19 +896,21 @@ void AudioClipTrackView::paintWave(QPainter* painter, double clipStart, double c
 
     const double left = std::max(xForTick(clipStart), 0.0);
     const double right = std::min(xForTick(clipEnd), double(width()));
+    const double top = rulerHeight();
+    const double centerY = top + std::max(1.0, height() - top) * 0.5;
 
     if (right > left) {
         QColor centerLine = m_waveColor;
         centerLine.setAlpha(90);
         painter->setPen(QPen(centerLine, 1.0));
-        painter->drawLine(QPointF(left, height() * 0.5), QPointF(right, height() * 0.5));
+        painter->drawLine(QPointF(left, centerY), QPointF(right, centerY));
     }
 
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
 
     QColor wave = m_waveColor;
-    wave.setAlpha(205);
+    wave.setAlpha(215);
     painter->setBrush(wave);
     painter->drawPath(m_wavePath);
 
@@ -860,8 +919,10 @@ void AudioClipTrackView::paintWave(QPainter* painter, double clipStart, double c
 
 void AudioClipTrackView::paintOffScoreMarker(QPainter* painter, double x, bool pointingLeft) const
 {
-    const double size = std::min(height() * 0.35, 10.0);
-    const double centerY = height() * 0.5;
+    const double top = rulerHeight();
+    const double waveHeight = std::max(1.0, height() - top);
+    const double size = std::min(waveHeight * 0.28, 10.0);
+    const double centerY = top + waveHeight * 0.5;
     const double base = pointingLeft ? x + size : x - size;
 
     const QPolygonF triangle = { QPointF(x, centerY),
@@ -1051,7 +1112,7 @@ void AudioClipTrackView::mouseReleaseEvent(QMouseEvent* event)
     //! NOTE The clip is only ever moved, never shortened: see the note in
     //! PlaybackCommandsController::moveAudioClip.
     if (movedClip && actionsDispatcher()) {
-        actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(tick));
+        actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(rawTickForPlayedTick(tick)));
     }
 
     update();
@@ -1178,7 +1239,7 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
 
         if (movedClip) {
             if (movedBy != 0 && actionsDispatcher()) {
-                actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(tick));
+                actionsDispatcher()->dispatch("move-audio-clip", muse::actions::ActionData::make_arg1<int>(rawTickForPlayedTick(tick)));
             }
         } else if (hasReleased && !wasPan) {
             //! NOTE A press that never turned into a drag is a tap, and a tap on
@@ -1391,18 +1452,35 @@ void AudioClipTrackView::syncPlaybackTick()
         return;
     }
 
-    m_playbackTick = playback->secToTick(state->playbackPosition());
+    m_playbackTick = playback->secToPlayedTick(state->playbackPosition());
+}
+
+int AudioClipTrackView::rawTickForPlayedTick(int tick) const
+{
+    //! NOTE Ticks before the score begins stay negative; past the end the
+    //! repeat list extrapolates the same way it does for the start of the clip.
+    if (tick < 0) {
+        return tick;
+    }
+
+    const INotationPtr notation = globalContext() ? globalContext()->currentNotation() : nullptr;
+    const INotationPlaybackPtr playback = notation && notation->masterNotation()
+                                          ? notation->masterNotation()->playback()
+                                          : nullptr;
+
+    return playback ? playback->rawTickAtPlayedTick(tick) : tick;
 }
 
 void AudioClipTrackView::seekToTick(int tick)
 {
-    //! NOTE Repeats mean the raw tick drawn here is not the tick the score is
-    //! played at, so the playback controller is asked to make the conversion and
-    //! move the player to it. Clamp to the score so a tap in the over-scroll
-    //! area (clip dragged past either end) lands on the nearest real position.
+    //! NOTE Ticks on the track are played (unrolled) ticks, so the player is
+    //! positioned with seekPlayedTick() directly instead of going through the
+    //! written score's own tick. Clamp to the played score so a tap in the
+    //! over-scroll area (clip dragged past either end) lands on the nearest real
+    //! position.
     tick = qBound(0, tick, std::max(0, m_scoreEndTick));
     if (playbackController()) {
-        playbackController()->seekRawTick(tick);
+        playbackController()->seekPlayedTick(tick);
 
         m_playbackTick = tick;
         m_followPlayback = true;
@@ -1426,7 +1504,7 @@ void AudioClipTrackView::updatePlaybackCursorInterpolated()
     //! and then, so it is carried on by the clock in between, the way the score's
     //! own cursor is, rather than stepping from one telling to the next.
     const muse::audio::secs_t deltaSecs = (m_elapsedTimer.nsecsElapsed() - m_lastPlaybackPositionUpdateTimeNs) / 1e9;
-    const int tick = playback->secToTick(m_lastPlaybackPosition + deltaSecs);
+    const int tick = playback->secToPlayedTick(m_lastPlaybackPosition + deltaSecs);
 
     if (tick == m_playbackTick) {
         return;

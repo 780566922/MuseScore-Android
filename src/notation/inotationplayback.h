@@ -63,8 +63,10 @@ public:
     virtual muse::audio::secs_t totalPlayTime() const = 0;
     virtual muse::async::Channel<muse::audio::secs_t> totalPlayTimeChanged() const = 0;
 
+    virtual bool isPlayRepeatsEnabled() const = 0;
     virtual muse::audio::secs_t playedTickToSec(muse::midi::tick_t tick) const = 0;
     virtual muse::midi::tick_t secToPlayedTick(muse::audio::secs_t sec) const = 0;
+    virtual muse::midi::tick_t rawTickAtPlayedTick(muse::midi::tick_t tick) const = 0;
     virtual muse::midi::tick_t secToTick(muse::audio::secs_t sec) const = 0;
 
     virtual muse::RetVal<muse::midi::tick_t> playPositionTickByRawTick(muse::midi::tick_t tick) const = 0;

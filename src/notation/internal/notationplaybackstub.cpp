@@ -116,6 +116,11 @@ muse::async::Channel<muse::audio::secs_t> NotationPlaybackStub::totalPlayTimeCha
     return muse::async::Channel<muse::audio::secs_t>();
 }
 
+bool NotationPlaybackStub::isPlayRepeatsEnabled() const
+{
+    return true;
+}
+
 muse::audio::secs_t NotationPlaybackStub::playedTickToSec(tick_t) const
 {
     return muse::audio::secs_t();
@@ -124,6 +129,11 @@ muse::audio::secs_t NotationPlaybackStub::playedTickToSec(tick_t) const
 tick_t NotationPlaybackStub::secToPlayedTick(muse::audio::secs_t) const
 {
     return 0;
+}
+
+tick_t NotationPlaybackStub::rawTickAtPlayedTick(tick_t tick) const
+{
+    return tick;
 }
 
 tick_t NotationPlaybackStub::secToTick(muse::audio::secs_t) const

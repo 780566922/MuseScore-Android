@@ -31,6 +31,7 @@
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/tempo.h"
+#include "engraving/dom/repeatlist.h"
 #include "engraving/types/constants.h"
 #include "notation/iaudioclipwaveprovider.h"
 #include "notation/inotationelements.h"
@@ -287,6 +288,16 @@ void PlaybackController::seekRawTick(const midi::tick_t tick, const bool flushSo
     }
 
     seek(playedTickToSecs(playedTick.val), flushSound);
+}
+
+void PlaybackController::seekPlayedTick(const midi::tick_t tick, const bool flushSound)
+{
+    const INotationPlaybackPtr playback = notationPlayback();
+    if (!playback) {
+        return;
+    }
+
+    seek(playback->playedTickToSec(tick), flushSound);
 }
 
 void PlaybackController::seek(const audio::secs_t secs, const bool flushSound)
@@ -1462,10 +1473,14 @@ muse::audio::secs_t PlaybackController::audioClipStartSec(int startTick) const
 
     if (startTick >= scoreEndTick) {
         const double endTempoTicks = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
+        const double playedEndSec = playback->playedTickToSec(
+            score->repeatList(playback->isPlayRepeatsEnabled()).ticks());
         if (endTempoTicks <= 0.0) {
-            return playback->totalPlayTime();
+            return playedEndSec;
         }
-        return playback->totalPlayTime() + double(startTick - scoreEndTick) / endTempoTicks;
+        //! NOTE The played timeline ends at the last played measure, without the
+        //! silent playback tail totalPlayTime() adds.
+        return playedEndSec + double(startTick - scoreEndTick) / endTempoTicks;
     }
 
     const muse::RetVal<muse::midi::tick_t> playedTick = playback->playPositionTickByRawTick(startTick);
@@ -1571,45 +1586,35 @@ mu::notation::AudioClipWave PlaybackController::clipWave(size_t bucketCount) con
         return wave;
     }
 
+    const INotationPlaybackPtr playback = notationPlayback();
     const Score* score = m_notation && m_notation->elements() ? m_notation->elements()->msScore() : nullptr;
-    const mu::engraving::TempoMap* tempoMap = score ? score->tempomap() : nullptr;
-    if (!score || !tempoMap) {
+    if (!playback || !score) {
         return wave;
     }
 
-    //! NOTE The waveform is drawn on the score's written tick timeline, while
-    //! playback runs on the unrolled timeline where repeats and jumps expand the
-    //! score. Mapping the clip's end through the unrolled timeline (secToTick)
-    //! folds all repeated passes back into the written measures and squeezes the
-    //! waveform by the repeat factor, so every beat on it drifts away from the
-    //! bar grid. The tick span must instead be measured on the written tempo map:
-    //! the clip keeps its real duration in score ticks, and only spills past the
-    //! last measure when the audio itself is longer than the written score.
-    const int scoreEndTick = score->lastMeasureMM() ? score->lastMeasureMM()->endTick().ticks() : 0;
+    //! NOTE The waveform is drawn on the played (unrolled) timeline, the same one
+    //! playback and the track's bar grid use: every repeated pass and jump is its
+    //! own stretch of the track, so after a repeat the grid shows the measure it
+    //! goes back to instead of pretending the audio runs through the written
+    //! measures once. audioClipStartSec() already gives the played time the clip
+    //! starts at; both ends are mapped back to played ticks here.
+    const double startSec = audioClipStartSec(clip.startTick);
+    const double endSec = startSec + (envelope.toSec - envelope.fromSec);
     const double ticksPerSecondAtStart = double(Constants::DIVISION) * tempoBpsAtTick(score, 0);
-    const double ticksPerSecondAtEnd = double(Constants::DIVISION) * tempoBpsAtTick(score, scoreEndTick);
-    const double writtenTotalSec = tempoMap->tick2time(scoreEndTick);
 
-    double startWrittenSec = 0.0;
-    if (clip.startTick < 0) {
-        startWrittenSec = double(clip.startTick) / ticksPerSecondAtStart;
-    } else if (clip.startTick >= scoreEndTick) {
-        startWrittenSec = writtenTotalSec + double(clip.startTick - scoreEndTick) / ticksPerSecondAtEnd;
-    } else {
-        startWrittenSec = tempoMap->tick2time(clip.startTick);
+    int startTick = clip.startTick;
+    if (clip.startTick >= 0) {
+        startTick = playback->secToPlayedTick(startSec);
     }
 
-    const double endWrittenSec = startWrittenSec + (envelope.toSec - envelope.fromSec);
-    int endTick = clip.startTick;
-    if (endWrittenSec <= 0.0) {
-        endTick = int(std::llround(endWrittenSec * ticksPerSecondAtStart));
-    } else if (endWrittenSec >= writtenTotalSec) {
-        endTick = scoreEndTick + int(std::llround((endWrittenSec - writtenTotalSec) * ticksPerSecondAtEnd));
+    int endTick = startTick;
+    if (endSec <= 0.0) {
+        endTick = int(std::llround(endSec * ticksPerSecondAtStart));
     } else {
-        endTick = int(std::llround(tempoMap->time2tick(endWrittenSec)));
+        endTick = playback->secToPlayedTick(endSec);
     }
 
-    wave.startTick = clip.startTick;
+    wave.startTick = startTick;
     wave.endTick = endTick;
     wave.sourceName = clip.fileName.toStdString();
     wave.totalSec = envelope.totalSec;
