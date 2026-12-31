@@ -41,6 +41,11 @@ Item {
 
     readonly property int toolbarHeight: 36
 
+    FontMetrics {
+        id: fitButtonMetrics
+        font: ui.theme.bodyFont
+    }
+
     anchors.fill: parent
 
     //! NOTE A dedicated toolbar row between the score's top toolbar and the
@@ -70,7 +75,7 @@ Item {
             id: leftControls
 
             anchors.left: parent.left
-            anchors.leftMargin: 4
+            anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
 
@@ -79,6 +84,11 @@ Item {
 
                 height: 30
                 transparent: true
+                //! NOTE Icon and label on one line inside a 36dp toolbar row.
+                //! FlatButton stacks them vertically by default, which made this
+                //! button (and the collapse button) taller than every neighbour
+                //! and pushed the row out of shape.
+                orientation: Qt.Horizontal
                 icon: IconCode.AUDIO
                 iconFont: ui.theme.toolbarIconsFont
                 text: track.hasClip ? qsTrc("notation", "更换伴奏") : qsTrc("notation", "导入伴奏")
@@ -212,9 +222,9 @@ Item {
             id: rightControls
 
             anchors.right: parent.right
-            anchors.rightMargin: 6
+            anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
+            spacing: 4
 
             visible: track.hasClip
 
@@ -222,8 +232,9 @@ Item {
                 icon: IconCode.ARROW_DOWN
                 iconFont: ui.theme.toolbarIconsFont
 
-                height: 28
+                height: 30
                 transparent: true
+                orientation: Qt.Horizontal
                 text: qsTrc("notation", "收起")
 
                 toolTipTitle: qsTrc("notation", "收起波形条（音乐继续播放）")
@@ -239,7 +250,7 @@ Item {
                 iconFont: ui.theme.toolbarIconsFont
 
                 width: height
-                height: 28
+                height: 30
                 transparent: true
 
                 toolTipTitle: qsTrc("notation", "缩小")
@@ -255,7 +266,7 @@ Item {
                 iconFont: ui.theme.toolbarIconsFont
 
                 width: height
-                height: 28
+                height: 30
                 transparent: true
 
                 toolTipTitle: qsTrc("notation", "放大")
@@ -267,9 +278,15 @@ Item {
             }
 
             FlatButton {
+                id: fitButton
+
                 text: qsTrc("notation", "全览")
 
-                height: 28
+                height: 30
+                //! NOTE A text-only FlatButton carries a 132dp minimum width,
+                //! which left a hole between "全览" and the zoom buttons. Size it
+                //! to its label plus the standard 12dp horizontal padding.
+                Layout.preferredWidth: fitButtonMetrics.advanceWidth(fitButton.text) + 24
                 transparent: true
 
                 toolTipTitle: qsTrc("notation", "全览整段伴奏")
