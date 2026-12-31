@@ -39,7 +39,7 @@ Item {
     signal heightResizeStarted()
     signal heightResizeRequested(real deltaY)
 
-    readonly property int toolbarHeight: 36
+    readonly property int toolbarHeight: 28
 
     FontMetrics {
         id: fitButtonMetrics
@@ -82,7 +82,8 @@ Item {
             FlatButton {
                 id: importButton
 
-                height: 30
+                height: 26
+                Layout.preferredHeight: 26
                 transparent: true
                 //! NOTE Icon and label on one line inside a 36dp toolbar row.
                 //! FlatButton stacks them vertically by default, which made this
@@ -105,7 +106,9 @@ Item {
 
                 visible: track.hasClip
                 width: height
-                height: 30
+                height: 26
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
                 transparent: true
                 icon: IconCode.DELETE_TANK
                 iconFont: ui.theme.toolbarIconsFont
@@ -120,7 +123,8 @@ Item {
             CheckBox {
                 id: packToggle
 
-                height: 28
+                height: 26
+                Layout.preferredHeight: 26
                 visible: track.hasClip
                 text: qsTrc("notation", "将音频保存到工程文件里")
                 checked: track.packAudioClipEnabled
@@ -133,7 +137,8 @@ Item {
             CheckBox {
                 id: compressToggle
 
-                height: 28
+                height: 26
+                Layout.preferredHeight: 26
                 visible: track.hasClip && track.packAudioClipEnabled
                 text: qsTrc("notation", "压缩音频")
                 checked: track.compressAudioClipEnabled
@@ -151,9 +156,9 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
 
-            width: heightGripLabel.implicitWidth + 20
-            height: 26
-            radius: 13
+            width: heightGripLabel.implicitWidth + 18
+            height: 24
+            radius: 12
 
             visible: track.hasClip
 
@@ -232,7 +237,8 @@ Item {
                 icon: IconCode.ARROW_DOWN
                 iconFont: ui.theme.toolbarIconsFont
 
-                height: 30
+                height: 26
+                Layout.preferredHeight: 26
                 transparent: true
                 orientation: Qt.Horizontal
                 text: qsTrc("notation", "收起")
@@ -250,7 +256,9 @@ Item {
                 iconFont: ui.theme.toolbarIconsFont
 
                 width: height
-                height: 30
+                height: 26
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
                 transparent: true
 
                 toolTipTitle: qsTrc("notation", "缩小")
@@ -266,7 +274,9 @@ Item {
                 iconFont: ui.theme.toolbarIconsFont
 
                 width: height
-                height: 30
+                height: 26
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
                 transparent: true
 
                 toolTipTitle: qsTrc("notation", "放大")
@@ -282,7 +292,8 @@ Item {
 
                 text: qsTrc("notation", "全览")
 
-                height: 30
+                height: 26
+                Layout.preferredHeight: 26
                 //! NOTE A text-only FlatButton carries a 132dp minimum width,
                 //! which left a hole between "全览" and the zoom buttons. Size it
                 //! to its label plus the standard 12dp horizontal padding.
