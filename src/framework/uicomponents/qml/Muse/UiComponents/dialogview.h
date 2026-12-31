@@ -23,6 +23,7 @@
 #pragma once
 
 #include <qqmlintegration.h>
+#include <QElapsedTimer>
 
 #include "types/ret.h"
 
@@ -122,5 +123,6 @@ private:
     QPointF m_dragAnchorWindowPos;
     QPointF m_dragFilteredScreenPos;
     bool m_dragFilterInitialized = false;
+    QElapsedTimer m_dragMoveThrottle;
 };
 }

@@ -27,6 +27,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QGraphicsDropShadowEffect>
 #include <QLayout>
@@ -175,6 +176,7 @@ protected:
             m_anchorWindowPos = QPointF(m_dialog->pos());
             m_filteredGlobal = m_anchorGlobal;
             m_filterInitialized = false;
+            m_moveThrottle.invalidate();
             setCursor(Qt::ClosedHandCursor);
         }
         event->accept();
@@ -185,6 +187,14 @@ protected:
         const QPoint pos = event->position().toPoint();
 
         if (m_dragging) {
+            // Same throttle as DialogView: Android window moves are async, so
+            // do not consume high-frequency samples while the previous move is
+            // still being applied by the platform.
+            constexpr qint64 kDragMoveIntervalMs = 32;
+            if (m_moveThrottle.isValid() && m_moveThrottle.elapsed() < kDragMoveIntervalMs) {
+                event->accept();
+                return;
+            }
             // Same algorithm as DialogView: exponential smoothing + 8dp touch
             // slop (ViewConfiguration.TOUCH_SLOP). Qt logical pixels are dp.
             const QPointF rawPos = event->globalPosition();
@@ -210,6 +220,7 @@ protected:
                 }
                 if (target != m_dialog->pos()) {
                     m_dialog->move(target);
+                    m_moveThrottle.restart();
                 }
                 m_anchorWindowPos = QPointF(target);
                 m_anchorGlobal = m_filteredGlobal;
@@ -272,6 +283,7 @@ private:
     QPointF m_anchorWindowPos;
     QPointF m_filteredGlobal;
     bool m_filterInitialized = false;
+    QElapsedTimer m_moveThrottle;
 };
 
 class AndroidDialogFrameFilter : public QObject

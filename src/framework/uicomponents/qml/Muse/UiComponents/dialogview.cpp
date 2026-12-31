@@ -230,6 +230,14 @@ bool DialogView::eventFilter(QObject* watched, QEvent* event)
     if (m_draggingWindow && m_view) {
         if (event->type() == QEvent::MouseMove) {
             const QMouseEvent* mouseEvent = static_cast<const QMouseEvent*>(event);
+            // Throttle window moves to ~30 Hz. setPosition() on Android is
+            // asynchronous; moving on every 120 Hz sample while the platform
+            // has not applied the previous move feeds stale coordinates back
+            // into the drag and can make the window oscillate.
+            constexpr qint64 kDragMoveIntervalMs = 32;
+            if (m_dragMoveThrottle.isValid() && m_dragMoveThrottle.elapsed() < kDragMoveIntervalMs) {
+                return WindowView::eventFilter(watched, event);
+            }
 
             // Smooth the pointer first, then only move when the filtered
             // position leaves an 8dp deadband (Android's default touch slop,
@@ -264,6 +272,7 @@ bool DialogView::eventFilter(QObject* watched, QEvent* event)
                 if (newPos != m_view->position()) {
                     m_globalPos = QPointF(newPos);
                     m_view->setPosition(newPos);
+                    m_dragMoveThrottle.restart();
                 }
 
                 m_dragAnchorWindowPos = QPointF(newPos);
@@ -301,6 +310,7 @@ void DialogView::beginWindowDrag(const QPointF& localPos)
     m_dragAnchorScreenPos = m_dragAnchorWindowPos + localPos;
     m_dragFilteredScreenPos = m_dragAnchorScreenPos;
     m_dragFilterInitialized = false;
+    m_dragMoveThrottle.invalidate();
     m_view->requestActivate();
 }
 
