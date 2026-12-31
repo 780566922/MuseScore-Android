@@ -120,5 +120,7 @@ private:
     QPointF m_dragPointInWindow;
     QPointF m_dragAnchorScreenPos;
     QPointF m_dragAnchorWindowPos;
+    QPointF m_dragFilteredScreenPos;
+    bool m_dragFilterInitialized = false;
 };
 }

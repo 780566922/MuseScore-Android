@@ -171,8 +171,10 @@ protected:
             update();
         } else {
             m_dragging = true;
-            m_anchorGlobal = event->globalPosition().toPoint();
-            m_anchorWindowPos = m_dialog->pos();
+            m_anchorGlobal = event->globalPosition();
+            m_anchorWindowPos = QPointF(m_dialog->pos());
+            m_filteredGlobal = m_anchorGlobal;
+            m_filterInitialized = false;
             setCursor(Qt::ClosedHandCursor);
         }
         event->accept();
@@ -183,13 +185,20 @@ protected:
         const QPoint pos = event->position().toPoint();
 
         if (m_dragging) {
-            const QPoint globalPos = event->globalPosition().toPoint();
-            const QPoint delta = globalPos - m_anchorGlobal;
+            // Same algorithm as DialogView: exponential smoothing + 8dp touch
+            // slop (ViewConfiguration.TOUCH_SLOP). Qt logical pixels are dp.
+            const QPointF rawPos = event->globalPosition();
+            if (!m_filterInitialized) {
+                m_filteredGlobal = rawPos;
+                m_filterInitialized = true;
+            }
+            constexpr qreal kDragSmoothing = 0.45;
+            m_filteredGlobal += (rawPos - m_filteredGlobal) * kDragSmoothing;
+            const QPointF delta = m_filteredGlobal - m_anchorGlobal;
 
-            // Ignore finger-tremor noise while holding still (see DialogView).
-            constexpr int kDragDeadband = 3;
-            if (qAbs(delta.x()) >= kDragDeadband || qAbs(delta.y()) >= kDragDeadband) {
-                QPoint target = m_anchorWindowPos + delta;
+            constexpr qreal kDragTouchSlop = 8.0;
+            if (qAbs(delta.x()) >= kDragTouchSlop || qAbs(delta.y()) >= kDragTouchSlop) {
+                QPoint target = (m_anchorWindowPos + delta).toPoint();
                 if (QScreen* screen = m_dialog->screen()) {
                     const QRect avail = screen->availableGeometry();
                     const int minVisible = 80;
@@ -202,8 +211,8 @@ protected:
                 if (target != m_dialog->pos()) {
                     m_dialog->move(target);
                 }
-                m_anchorWindowPos = target;
-                m_anchorGlobal = globalPos;
+                m_anchorWindowPos = QPointF(target);
+                m_anchorGlobal = m_filteredGlobal;
             }
             event->accept();
             return;
@@ -259,8 +268,10 @@ private:
     bool m_dragging = false;
     bool m_closeHover = false;
     bool m_closePressed = false;
-    QPoint m_anchorGlobal;
-    QPoint m_anchorWindowPos;
+    QPointF m_anchorGlobal;
+    QPointF m_anchorWindowPos;
+    QPointF m_filteredGlobal;
+    bool m_filterInitialized = false;
 };
 
 class AndroidDialogFrameFilter : public QObject

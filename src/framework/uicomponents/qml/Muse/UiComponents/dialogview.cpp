@@ -231,18 +231,24 @@ bool DialogView::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::MouseMove) {
             const QMouseEvent* mouseEvent = static_cast<const QMouseEvent*>(event);
 
-            // Use the pointer's screen position and only move the window when it
-            // has left a small deadband around the drag anchor. This filters out
-            // finger-tremor samples while holding still (Android's system touch
-            // slop / gesture threshold works the same way).
-            const QPointF screenPos = mouseEvent->globalPosition();
-            const QPointF delta = screenPos - m_dragAnchorScreenPos;
+            // Smooth the pointer first, then only move when the filtered
+            // position leaves an 8dp deadband (Android's default touch slop,
+            // ViewConfiguration.TOUCH_SLOP = 8dp) around the drag anchor.
+            // Qt logical pixels map to Android dp, so this threshold is
+            // density-independent on every screen. Both the low-pass filter and
+            // the deadband are needed: a stationary finger reports small
+            // tremor samples and without them the window shakes wildly.
+            const QPointF rawPos = mouseEvent->globalPosition();
+            if (!m_dragFilterInitialized) {
+                m_dragFilteredScreenPos = rawPos;
+                m_dragFilterInitialized = true;
+            }
+            constexpr qreal kDragSmoothing = 0.45;
+            m_dragFilteredScreenPos += (rawPos - m_dragFilteredScreenPos) * kDragSmoothing;
+            const QPointF delta = m_dragFilteredScreenPos - m_dragAnchorScreenPos;
 
-            // Ignore sub-pixel / finger-tremor noise. Without this deadband a
-            // stationary finger moves the window back and forth on every touch
-            // sample and the dialog visibly shakes.
-            constexpr qreal kDragDeadband = 3.0;
-            if (qAbs(delta.x()) >= kDragDeadband || qAbs(delta.y()) >= kDragDeadband) {
+            constexpr qreal kDragTouchSlop = 8.0;
+            if (qAbs(delta.x()) >= kDragTouchSlop || qAbs(delta.y()) >= kDragTouchSlop) {
                 QPoint newPos = (m_dragAnchorWindowPos + delta).toPoint();
 
                 if (QScreen* screen = m_view->screen()) {
@@ -261,7 +267,7 @@ bool DialogView::eventFilter(QObject* watched, QEvent* event)
                 }
 
                 m_dragAnchorWindowPos = QPointF(newPos);
-                m_dragAnchorScreenPos = screenPos;
+                m_dragAnchorScreenPos = m_dragFilteredScreenPos;
             }
         } else if (event->type() == QEvent::MouseButtonRelease
                    || event->type() == QEvent::TouchEnd
@@ -293,6 +299,8 @@ void DialogView::beginWindowDrag(const QPointF& localPos)
     m_dragPointInWindow = localPos;
     m_dragAnchorWindowPos = QPointF(m_view->position());
     m_dragAnchorScreenPos = m_dragAnchorWindowPos + localPos;
+    m_dragFilteredScreenPos = m_dragAnchorScreenPos;
+    m_dragFilterInitialized = false;
     m_view->requestActivate();
 }
 
