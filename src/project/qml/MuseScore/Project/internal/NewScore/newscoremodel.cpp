@@ -37,6 +37,13 @@ NewScoreModel::NewScoreModel(QObject* parent)
 
 QString NewScoreModel::preferredScoreCreationMode() const
 {
+    //! NOTE Opening an audio file always starts with choosing the instruments:
+    //! this is a new score being built around that audio, not a repeat of
+    //! whatever creation path was used last time (such as a template).
+    if (projectFilesController() && projectFilesController()->hasPendingAudioForNewScore()) {
+        return "FromInstruments";
+    }
+
     switch (configuration()->preferredScoreCreationMode()) {
     case PreferredScoreCreationMode::FromInstruments: return "FromInstruments";
     case PreferredScoreCreationMode::FromTemplate: return "FromTemplate";
@@ -57,7 +64,18 @@ bool NewScoreModel::createScore(const QVariant& info)
         return false;
     }
 
+    const muse::io::path_t pendingAudio = projectFilesController()->takePendingAudioForNewScore();
+
     globalContext()->setCurrentProject(project);
+
+    if (!pendingAudio.empty()) {
+        muse::Ret audioRet = playbackController()->attachAudioClip(pendingAudio);
+        if (!audioRet) {
+            LOGE() << "unable to attach the audio to the new score: " << pendingAudio;
+            interactive()->errorSync(muse::qtrc("project", "音频文件已损坏").toStdString(),
+                                     muse::qtrc("project", "所选音频文件无法解码，可能已损坏，请换一个音频文件重试。").toStdString());
+        }
+    }
 
     bool isScoreCreatedFromInstruments = options.templatePath.empty();
     updatePreferredScoreCreationMode(isScoreCreatedFromInstruments);

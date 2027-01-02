@@ -60,7 +60,11 @@ void AppUpdateScenario::checkForUpdate(bool manual)
                 showReleaseInfo(res.val);
             }
         } else if (!noUpdate) {
-            LOGE() << res.ret.toString();
+            if (!res.ret) {
+                LOGE() << res.ret.toString();
+            } else {
+                LOGI() << "Update available, version: " << res.val.version;
+            }
         }
 
         m_checkInProgress = false;

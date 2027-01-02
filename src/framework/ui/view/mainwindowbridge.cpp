@@ -22,7 +22,16 @@
 
 #include "mainwindowbridge.h"
 
+#include <QGuiApplication>
+#include <QtMath>
+#include <QTimer>
 #include <QWindow>
+
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#include <QCoreApplication>
+#endif
 
 #include "modularity/ioc.h"
 #include "async/notification.h"
@@ -36,6 +45,7 @@ using namespace muse::modularity;
 MainWindowBridge::MainWindowBridge(QObject* parent)
     : QObject(parent), Contextable(muse::iocCtxForQmlObject(this)), m_window(nullptr)
 {
+    updateAndroidPlatformState();
 }
 
 MainWindowBridge::~MainWindowBridge()
@@ -77,7 +87,90 @@ void MainWindowBridge::init()
     updateFullScreen();
     connect(m_window, &QWindow::windowStateChanged, this, [this]() {
         updateFullScreen();
+        scheduleAndroidSafeInsetsUpdate();
     });
+#ifdef Q_OS_ANDROID
+    //! Edge-to-edge is enforced for apps targeting Android 15+. Keep the QML
+    //! layout clear of visible system bars and display cutouts, and refresh
+    //! the values when the window is resized, shown or restored.
+    connect(m_window, &QWindow::widthChanged, this, [this]() {
+        scheduleAndroidSafeInsetsUpdate();
+    });
+    connect(m_window, &QWindow::heightChanged, this, [this]() {
+        scheduleAndroidSafeInsetsUpdate();
+    });
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState) {
+        scheduleAndroidSafeInsetsUpdate();
+    });
+    scheduleAndroidSafeInsetsUpdate();
+#endif
+}
+
+void MainWindowBridge::updateAndroidPlatformState()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) {
+        return;
+    }
+    const jfloat value = context.callMethod<jfloat>("getAppliedUiScale", "()F");
+    QJniEnvironment env;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    if (value > 0.0f) {
+        m_androidUiScale = value;
+        emit androidPlatformStateChanged();
+    }
+#endif
+}
+
+void MainWindowBridge::scheduleAndroidSafeInsetsUpdate()
+{
+#ifdef Q_OS_ANDROID
+    for (int delay : { 0, 120, 350 }) {
+        QTimer::singleShot(delay, this, [this]() {
+            updateAndroidSafeInsets();
+        });
+    }
+#endif
+}
+
+void MainWindowBridge::updateAndroidSafeInsets()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) {
+        return;
+    }
+    QJniObject array = context.callObjectMethod("getSafeAreaInsets", "()[I");
+    QJniEnvironment env;
+    if (!array.isValid() || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        return;
+    }
+    jintArray raw = array.object<jintArray>();
+    if (!raw || env->GetArrayLength(raw) < 4) {
+        return;
+    }
+    jint values[4] = { 0, 0, 0, 0 };
+    env->GetIntArrayRegion(raw, 0, 4, values);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    const qreal dpr = m_window ? qreal(m_window->devicePixelRatio()) : 1.0;
+    const qreal safeDpr = dpr > 0.0 ? dpr : 1.0;
+    const QMargins logical(qCeil(values[0] / safeDpr), qCeil(values[1] / safeDpr),
+                           qCeil(values[2] / safeDpr), qCeil(values[3] / safeDpr));
+    if (logical != m_safeInsets) {
+        m_safeInsets = logical;
+        emit safeInsetsChanged();
+    }
+#endif
 }
 
 QString MainWindowBridge::filePath() const
@@ -157,7 +250,7 @@ void MainWindowBridge::toggleFullScreen()
 
     if (isFullScreen()) {
 #ifdef Q_OS_ANDROID
-        m_window->setVisibility(QWindow::Windowed);
+        m_window->setWindowState(Qt::WindowMaximized);
 #else
         m_window->setVisibility(m_windowVisibility);
 #endif

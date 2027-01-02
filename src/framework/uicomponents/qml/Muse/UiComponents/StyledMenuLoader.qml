@@ -134,6 +134,31 @@ Loader {
         }
     }
 
+    // Switches the already opened popup to another menu without closing it.
+    // Recreating the popup window on touch devices makes the next touch get lost.
+    function switchMenu(parentItem, model) {
+        var menu = loader.menu
+        if (!Boolean(menu) || !menu.isOpened) {
+            return false
+        }
+
+        menu.closeSubMenu()
+
+        if (menu.parent !== parentItem) {
+            menu.parent = parentItem
+        }
+
+        menu.model = model
+
+        Qt.callLater(function() {
+            if (loader.menu && loader.menu.isOpened) {
+                loader.menu.repositionWindowIfNeed()
+            }
+        })
+
+        return true
+    }
+
     function update(model, x = -1, y = -1) {
         var menu = loader.menu
         if (!Boolean(menu)) {

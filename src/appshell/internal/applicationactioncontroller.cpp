@@ -30,6 +30,12 @@
 #include <QWindow>
 #include <QMimeData>
 #include <QTimer>
+#include <QStringList>
+
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
 
 #include "async/async.h"
 #include "audio/common/soundfonttypes.h"
@@ -89,6 +95,127 @@ void ApplicationActionController::init()
     dispatcher()->reg(this, "action://redo", this, &ApplicationActionController::doGlobalRedo);
     dispatcher()->reg(this, "action://delete", this, &ApplicationActionController::doGlobalDelete);
     dispatcher()->reg(this, "action://cancel", this, &ApplicationActionController::doGlobalCancel);
+
+#ifdef Q_OS_ANDROID
+    // Files delivered through ACTION_VIEW / ACTION_SEND(_MULTIPLE) or a ColorOS
+    // drop are queued by MuseScoreActivity. Poll the queue once the startup page
+    // is in place, then open them through the same path as QFileOpenEvent.
+    QTimer* androidOpenTimer = new QTimer(this);
+    connect(androidOpenTimer, &QTimer::timeout, this, [this]() {
+        if (m_androidOpenBusy) {
+            return;
+        }
+        if (!startupScenario() || !startupScenario()->startupCompleted()) {
+            return;
+        }
+
+        QJniObject pending = QJniObject::callStaticObjectMethod(
+            "org/musescore/studio/android/MuseScoreActivity", "consumePendingOpenUris", "()[Ljava/lang/String;");
+        if (!pending.isValid()) {
+            return;
+        }
+
+        QJniEnvironment env;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return;
+        }
+        jobjectArray array = pending.object<jobjectArray>();
+        if (!array) {
+            return;
+        }
+
+        QStringList uris;
+        const jsize count = env->GetArrayLength(array);
+        for (jsize i = 0; i < count; ++i) {
+            jstring element = static_cast<jstring>(env->GetObjectArrayElement(array, i));
+            if (!element) {
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                continue;
+            }
+            const char* utf = env->GetStringUTFChars(element, nullptr);
+            const QString uri = utf ? QString::fromUtf8(utf) : QString();
+            if (utf) {
+                env->ReleaseStringUTFChars(element, utf);
+            }
+            env->DeleteLocalRef(element);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                continue;
+            }
+            if (!uri.isEmpty()) {
+                uris.append(uri);
+            }
+        }
+        if (uris.isEmpty()) {
+            return;
+        }
+
+        //! NOTE The app has one notation view/project at a time. Opening several
+        //! files synchronously from one multi-select/share/drop would replace the
+        //! first project or open several "new score" dialogs at once, so only the
+        //! first supported file in the batch is opened.
+        struct Candidate {
+            io::path_t staged;
+            bool isAudio = false;
+        };
+        QList<Candidate> candidates;
+        for (const QString& uri : uris) {
+            const io::path_t staged = interactive()->stageAndroidContentUri(uri);
+            if (staged.empty()) {
+                LOGW() << "Android failed to stage external URI:" << uri;
+                continue;
+            }
+            const QUrl url = QUrl::fromLocalFile(staged.toQString());
+            if (projectFilesController()->isUrlSupported(url)) {
+                candidates.append({ staged, false });
+            } else if (projectFilesController()->isAudioFileSupported(staged)) {
+                candidates.append({ staged, true });
+            } else {
+                LOGW() << "Android external URI is not a supported score or audio:" << uri << staged;
+            }
+        }
+        if (candidates.isEmpty()) {
+            return;
+        }
+        if (candidates.size() > 1) {
+            LOGW() << "Android external open batch contains" << candidates.size()
+                   << "files; opening only the first one:" << candidates.constFirst().staged;
+            QJniObject context = QNativeInterface::QAndroidApplication::context();
+            if (context.isValid()) {
+                QJniObject message = QJniObject::fromString(QStringLiteral("一次只能打开一个文件，已打开第一个"));
+                QJniObject toast = QJniObject::callStaticObjectMethod(
+                    "android/widget/Toast", "makeText",
+                    "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;",
+                    context.object(), message.object<jstring>(), jint(0));
+                if (toast.isValid()) {
+                    toast.callMethod<void>("show");
+                }
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+            }
+        }
+
+        m_androidOpenBusy = true;
+        DEFER {
+            m_androidOpenBusy = false;
+        };
+
+        const Candidate& first = candidates.constFirst();
+        if (first.isAudio) {
+            LOGI() << "Android opening external audio file as new score:" << first.staged;
+            dispatcher()->dispatch("file-open-audio", ActionData::make_arg1<io::path_t>(first.staged));
+        } else {
+            LOGI() << "Android opening external file:" << first.staged;
+            const QUrl url = QUrl::fromLocalFile(first.staged.toQString());
+            dispatcher()->dispatch("file-open", ActionData::make_arg1<QUrl>(url));
+        }
+    });
+    androidOpenTimer->start(400);
+#endif
 }
 
 bool ApplicationActionController::eventFilter(QObject* watched, QEvent* event)

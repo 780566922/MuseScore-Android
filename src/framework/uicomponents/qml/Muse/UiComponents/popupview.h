@@ -121,8 +121,10 @@ public:
     void close(bool force = false) override;
 
     Q_INVOKABLE void repositionWindowIfNeed() override;
+    Q_INVOKABLE void suppressNextCloseOnPressOutside();
 
 signals:
+    void pressOutsideParent(const QPointF& globalPos);
     void closePoliciesChanged(muse::uicomponents::PopupView::ClosePolicies closePolicies);
 
     void anchorItemChanged(QQuickItem* anchorItem);
@@ -156,6 +158,7 @@ private:
     ClosePolicies m_closePolicies = { ClosePolicy::CloseOnPressOutsideParent };
 
     QQuickItem* m_anchorItem = nullptr;
+    bool m_suppressNextCloseOnPressOutside = false;
     PlacementPolicies m_placementPolicies = { PlacementPolicy::Default };
     PopupPosition::Type m_popupPosition = { PopupPosition::Bottom };
 

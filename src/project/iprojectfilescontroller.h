@@ -41,6 +41,14 @@ public:
 
     virtual bool isUrlSupported(const QUrl& url) const = 0;
     virtual bool isFileSupported(const muse::io::path_t& path) const = 0;
+    //! Whether the path is an audio file that can be opened as a new score.
+    virtual bool isAudioFileSupported(const muse::io::path_t& path) const = 0;
+    //! Open an audio file by first asking the user for the instruments and other
+    //! settings of a new score, then attaching the audio to the created score.
+    virtual bool openAudioFileAsNewScore(const muse::io::path_t& path) = 0;
+    //! The audio waiting to be attached to the score the new score wizard creates.
+    virtual bool hasPendingAudioForNewScore() const = 0;
+    virtual muse::io::path_t takePendingAudioForNewScore() = 0;
     virtual muse::Ret openProject(const ProjectFile& file) = 0;
     virtual bool closeOpenedProject(bool goToHome = true) = 0;
     virtual bool saveProject(const muse::io::path_t& path = muse::io::path_t()) = 0;

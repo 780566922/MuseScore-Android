@@ -27,14 +27,21 @@
 #include <QApplication>
 #include <QColor>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QEvent>
-#include <QGraphicsDropShadowEffect>
+#include <QGuiApplication>
+#include <QImage>
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
+#include <QQuickWindow>
 #include <QScreen>
+#include <QWindow>
+
+#include "translation.h"
 
 namespace {
 constexpr int kTitleBarHeight = 40;
@@ -53,12 +60,15 @@ public:
         setObjectName("AndroidDialogPanel");
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setAutoFillBackground(false);
+    }
 
-        auto* shadow = new QGraphicsDropShadowEffect(this);
-        shadow->setBlurRadius(28);
-        shadow->setOffset(0, 3);
-        shadow->setColor(QColor(0, 0, 0, 110));
-        setGraphicsEffect(shadow);
+    void setBackdrop(const QImage& image, const QPointF& origin, qreal sx, qreal sy)
+    {
+        m_backdrop = image;
+        m_backdropOrigin = origin;
+        m_backdropScaleX = sx;
+        m_backdropScaleY = sy;
+        update();
     }
 
 protected:
@@ -68,10 +78,49 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
 
         const QPalette pal = palette();
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QRectF full(rect());
+
+        // A widget dialog is a separate top-level window over a translucent
+        // activity on Android: real transparent pixels would expose the desktop.
+        // Paint a snapshot of the app window beneath instead, so the dialog can
+        // have rounded corners and a soft shadow without any wallpaper leaking.
+        bool paintedBackdrop = false;
+        if (!m_backdrop.isNull()) {
+            const QPoint globalTopLeft = mapToGlobal(QPoint(0, 0));
+            const QRectF src((globalTopLeft.x() - m_backdropOrigin.x()) * m_backdropScaleX,
+                             (globalTopLeft.y() - m_backdropOrigin.y()) * m_backdropScaleY,
+                             width() * m_backdropScaleX,
+                             height() * m_backdropScaleY);
+            const QRectF bounds(0, 0, m_backdrop.width(), m_backdrop.height());
+            if (bounds.adjusted(-1, -1, 1, 1).contains(src)) {
+                p.drawImage(full, m_backdrop, src);
+                paintedBackdrop = true;
+            }
+        }
+        if (!paintedBackdrop) {
+            p.fillRect(rect(), pal.color(QPalette::Window));
+        }
+
+        const QRectF panelRect = full.adjusted(kFrameMargin + 0.5, kFrameMargin + 0.5,
+                                               -kFrameMargin - 0.5, -kFrameMargin - 0.5);
+
+        // Soft drop shadow spread over the frame margin, composited onto the
+        // opaque backdrop snapshot.
+        constexpr int kShadowRadius = 12;
+        constexpr qreal kShadowOffsetY = 2.0;
+        constexpr int kShadowSteps = 8;
+        for (int i = kShadowSteps; i >= 1; --i) {
+            const qreal spread = qreal(i) / kShadowSteps * kShadowRadius;
+            const int alpha = int(6.0 * (1.0 - qreal(i - 1) / kShadowSteps) + 2.5);
+            QPainterPath shadow;
+            shadow.addRoundedRect(panelRect.adjusted(-spread, -spread + kShadowOffsetY,
+                                                     spread, spread + kShadowOffsetY),
+                                  kPanelRadius + spread, kPanelRadius + spread);
+            p.fillPath(shadow, QColor(0, 0, 0, alpha));
+        }
 
         QPainterPath path;
-        path.addRoundedRect(r, kPanelRadius, kPanelRadius);
+        path.addRoundedRect(panelRect, kPanelRadius, kPanelRadius);
         p.fillPath(path, pal.color(QPalette::Window));
 
         QColor border = pal.color(QPalette::Mid);
@@ -80,6 +129,12 @@ protected:
         p.setBrush(Qt::NoBrush);
         p.drawPath(path);
     }
+
+private:
+    QImage m_backdrop;
+    QPointF m_backdropOrigin;
+    qreal m_backdropScaleX = 1.0;
+    qreal m_backdropScaleY = 1.0;
 };
 
 class AndroidDialogTitleBar : public QWidget
@@ -100,7 +155,7 @@ public:
     {
         const QRect panelRect = m_dialog->rect().adjusted(kFrameMargin, kFrameMargin, -kFrameMargin, -kFrameMargin);
         if (m_panel) {
-            m_panel->setGeometry(panelRect);
+            m_panel->setGeometry(m_dialog->rect());
             m_panel->lower();
         }
         setGeometry(panelRect.x(), panelRect.y(), panelRect.width(), kTitleBarHeight);
@@ -304,11 +359,43 @@ protected:
     }
 
 private:
+    static void translateStandardButtons(QDialog* dialog)
+    {
+        struct Entry {
+            QDialogButtonBox::StandardButton button;
+            const char* source;
+        };
+        static const Entry entries[] = {
+            { QDialogButtonBox::Ok, "OK" },
+            { QDialogButtonBox::Cancel, "Cancel" },
+            { QDialogButtonBox::Apply, "Apply" },
+            { QDialogButtonBox::Close, "Close" },
+            { QDialogButtonBox::Yes, "Yes" },
+            { QDialogButtonBox::No, "No" },
+            { QDialogButtonBox::Save, "Save" },
+            { QDialogButtonBox::Reset, "Reset" },
+            { QDialogButtonBox::Help, "Help" },
+            { QDialogButtonBox::Discard, "Discard" },
+        };
+        const auto boxes = dialog->findChildren<QDialogButtonBox*>();
+        for (QDialogButtonBox* box : boxes) {
+            for (const Entry& e : entries) {
+                if (QPushButton* button = box->button(e.button)) {
+                    button->setText(muse::qtrc("global", e.source));
+                }
+            }
+        }
+    }
+
     static void decorate(QDialog* dialog)
     {
         dialog->setProperty("_museAndroidDialogFrame", true);
+        // The panel paints an opaque snapshot of the app window as its backdrop,
+        // so the dialog window itself can be translucent for antialiased rounded
+        // corners and shadow without exposing the desktop.
         dialog->setAttribute(Qt::WA_TranslucentBackground, true);
         dialog->setAutoFillBackground(false);
+        translateStandardButtons(dialog);
 
         QLayout* layout = dialog->layout();
         if (layout) {
@@ -321,6 +408,34 @@ private:
 
         AndroidDialogPanel* panel = new AndroidDialogPanel(dialog);
         panel->show();
+
+        {
+            QWindow* mainWin = nullptr;
+            qreal bestArea = 0;
+            const auto windows = QGuiApplication::topLevelWindows();
+            for (QWindow* w : windows) {
+                if (!w || !w->isVisible() || w == dialog->windowHandle()) {
+                    continue;
+                }
+                QQuickWindow* qw = qobject_cast<QQuickWindow*>(w);
+                if (!qw) {
+                    continue;
+                }
+                const qreal area = qreal(w->width()) * w->height();
+                if (area > bestArea) {
+                    bestArea = area;
+                    mainWin = w;
+                }
+            }
+            if (QQuickWindow* qw = qobject_cast<QQuickWindow*>(mainWin)) {
+                const QImage image = qw->grabWindow();
+                if (!image.isNull() && qw->width() > 0 && qw->height() > 0) {
+                    panel->setBackdrop(image, qw->mapToGlobal(QPointF(0, 0)),
+                                       qreal(image.width()) / qw->width(),
+                                       qreal(image.height()) / qw->height());
+                }
+            }
+        }
 
         AndroidDialogTitleBar* bar = new AndroidDialogTitleBar(dialog, panel);
         bar->show();

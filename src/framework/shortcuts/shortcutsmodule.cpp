@@ -82,5 +82,17 @@ void ShortcutsModule::onInit(const IApplication::RunMode&)
 
 void ShortcutsModule::onAllInited(const IApplication::RunMode&)
 {
+#ifndef MUSE_MULTICONTEXT_WIP
     m_shortcutsRegister->init();
+#endif
+}
+
+void ShortcutsModule::onStartApp()
+{
+#ifdef MUSE_MULTICONTEXT_WIP
+    // UI actions from per-context modules (e.g. AppShell) are registered
+    // during setupNewContext(), after onAllInited(). Load the shortcuts once
+    // the event loop has started, when every action is registered.
+    m_shortcutsRegister->init();
+#endif
 }

@@ -120,7 +120,7 @@ amm-info@iis.fraunhofer.de
 
 // NDK r27 removed <log/log.h> and android_errorWriteLog(); the safetynet
 // logging below is Android-only legacy, skip it on modern NDK.
-#if defined(__ANDROID__) && __ANDROID_API__ < 30
+#if defined(__ANDROID__) && __ANDROID_API__ < 30 && __has_include(<log/log.h>)
 #include "log/log.h"
 #endif
 
@@ -336,7 +336,7 @@ void lppTransposer(
       }
     }
   }
-#if defined(__ANDROID__) && __ANDROID_API__ < 30
+#if defined(__ANDROID__) && __ANDROID_API__ < 30 && __has_include(<log/log.h>)
   else {
     // Safetynet logging
     android_errorWriteLog(0x534e4554, "112160868");
@@ -932,7 +932,7 @@ void lppTransposerHBE(
       FDKmemclear(&qmfBufferImag[i][targetStopBand], memSize);
     }
   }
-#if defined(__ANDROID__) && __ANDROID_API__ < 30
+#if defined(__ANDROID__) && __ANDROID_API__ < 30 && __has_include(<log/log.h>)
   else {
     // Safetynet logging
     android_errorWriteLog(0x534e4554, "112160868");

@@ -38,26 +38,25 @@ WidgetDialogAdapter::WidgetDialogAdapter(QDialog* parent)
     m_dialog->installEventFilter(this);
 
     connect(m_dialog, &QDialog::accepted, this, [this](){
-        if (m_onHideCallBack) {
-            m_onHideCallBack();
-        }
+        notifyAboutHide();
     });
 
     connect(m_dialog, &QDialog::rejected, this, [this](){
-        if (m_onHideCallBack) {
-            m_onHideCallBack();
-        }
+        notifyAboutHide();
     });
 }
 
 bool WidgetDialogAdapter::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::Show && m_onShownCallBack) {
-        m_onShownCallBack();
+    if (event->type() == QEvent::Show) {
+        m_hidden = false;
+        if (m_onShownCallBack) {
+            m_onShownCallBack();
+        }
     }
 
-    if (event->type() == QEvent::Close && m_onHideCallBack) {
-        m_onHideCallBack();
+    if (event->type() == QEvent::Close) {
+        notifyAboutHide();
     }
 
     if (event->type() == QEvent::ShortcutOverride) {
@@ -70,6 +69,18 @@ bool WidgetDialogAdapter::eventFilter(QObject* watched, QEvent* event)
     }
 
     return QObject::eventFilter(watched, event);
+}
+
+void WidgetDialogAdapter::notifyAboutHide()
+{
+    if (m_hidden) {
+        return;
+    }
+
+    m_hidden = true;
+    if (m_onHideCallBack) {
+        m_onHideCallBack();
+    }
 }
 
 WidgetDialogAdapter& WidgetDialogAdapter::onShow(const std::function<void()>& func)

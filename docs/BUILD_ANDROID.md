@@ -84,6 +84,30 @@ adb install -r build.android/src/app/android-build/build/outputs/apk/debug/andro
 
 如果 ColorOS 弹出安装确认，按屏幕提示允许即可。卸载重装会丢失应用私有数据，但不会删除「下载」目录里的乐谱。
 
+## 对外分发（GitHub Releases）
+
+对外上传到 GitHub Releases 的 APK **必须**是 release 构建，不能上传 debug 包：
+
+```bash
+cd build.android/src/app/android-build
+./gradlew assembleRelease --offline -q
+```
+
+输出：
+
+```text
+build.android/src/app/android-build/build/outputs/apk/release/android-build-release.apk
+```
+
+release 签名配置从本机的 `~/.android/musescore-android.properties` 读取（`storeFile`、`storePassword`、`keyAlias`、`keyPassword`），密钥文件不要提交到仓库。**必须长期保存并一直使用同一个签名密钥**，否则已安装用户无法覆盖升级。可用下面命令确认包状态：
+
+```bash
+apksigner verify --print-certs build.android/src/app/android-build/build/outputs/apk/release/android-build-release.apk
+aapt2 dump badging build.android/src/app/android-build/build/outputs/apk/release/android-build-release.apk | grep -E "package:|debuggable"
+```
+
+release 包中不应出现 `application-debuggable`；所有 `lib/arm64-v8a/*.so` 的 ELF `p_align` 必须为 `0x4000`（16KB 页对齐）。
+
 ## 常见问题
 
 **导出 WAV 失败或没有声音**

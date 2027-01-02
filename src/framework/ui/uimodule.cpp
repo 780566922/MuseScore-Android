@@ -198,11 +198,15 @@ IContextSetup* UiModule::newContext(const muse::modularity::ContextPtr& ctx) con
 void UiModuleContext::registerExports()
 {
 #ifdef MUSE_MULTICONTEXT_WIP
-    m_uiactionsRegister = std::make_shared<UiActionsRegister>(iocContext());
-
-    // For the transition period
+    // For the transition period the exported register is the global one;
+    // make sure onAllInited() initializes that same instance, otherwise it
+    // never subscribes to UI context changes and all action states stay stale.
     auto gloablUiactionsRegister = muse::modularity::globalIoc()->resolve<IUiActionsRegister>(module_name);
     ioc()->registerExport<IUiActionsRegister>(module_name, gloablUiactionsRegister);
+    m_uiactionsRegister = std::dynamic_pointer_cast<UiActionsRegister>(gloablUiactionsRegister);
+    if (!m_uiactionsRegister) {
+        m_uiactionsRegister = std::make_shared<UiActionsRegister>(iocContext());
+    }
 #endif
 
     ioc()->registerExport<IMainWindow>(module_name, new MainWindow());

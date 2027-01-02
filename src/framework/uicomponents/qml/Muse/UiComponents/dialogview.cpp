@@ -111,13 +111,17 @@ void DialogView::beforeOpen()
     setRetCode(Ret::Code::Cancel);
 
     windowsController()->regWindow(m_view->winId());
+    m_windowRegistered = true;
 }
 
 void DialogView::onHidden()
 {
     WindowView::onHidden();
 
-    windowsController()->unregWindow(m_view->winId());
+    if (m_windowRegistered) {
+        m_windowRegistered = false;
+        windowsController()->unregWindow(m_view->winId());
+    }
 }
 
 void DialogView::afterShow()

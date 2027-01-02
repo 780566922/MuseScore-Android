@@ -54,8 +54,8 @@ ListView {
         appMenuAreaRect: Qt.rect(root.x, root.y, root.width, root.height)
         openedMenuAreaRect: openedArea(menuLoader)
 
-        onOpenMenuRequested: function(menuId) {
-            prv.openMenu(menuId)
+        onOpenMenuRequested: function(menuId, byHover) {
+            prv.openMenu(menuId, byHover)
         }
 
         onCloseOpenedMenuRequested: {
@@ -65,6 +65,37 @@ ListView {
         onNavigateWithSymbolRequested: function(symbol) {
             if (menuLoader.isMenuOpened) {
                 menuLoader.menu.navigateWithSymbolRequested(symbol, appMenuModel)
+            }
+        }
+    }
+
+    Connections {
+        target: menuLoader.menu
+
+        // On touch screens the open menu window consumes the tap on a sibling
+        // menu button and would close itself. Switch the open menu to that
+        // sibling in place instead, and swallow the duplicate click from the
+        // same touch.
+        function onPressOutsideParent(globalPos) {
+            if (!menuLoader.isMenuOpened) {
+                return
+            }
+            for (var i = 0; i < root.count; ++i) {
+                var item = root.itemAtIndex(i) as FlatButton
+                if (!Boolean(item)) {
+                    continue
+                }
+                var localPos = item.mapFromGlobal(globalPos)
+                if (localPos.x >= 0 && localPos.y >= 0 && localPos.x <= item.width && localPos.y <= item.height) {
+                    if (item.menuId !== menuLoader.menuId) {
+                        // Keep the popup open and swap its content to the tapped
+                        // sibling menu. Recreating it drops the next touch on Android.
+                        menuLoader.menu.suppressNextCloseOnPressOutside()
+                        prv.openMenu(item.menuId, false)
+                        prv.noteSwitched(item.menuId)
+                    }
+                    break
+                }
             }
         }
     }
@@ -87,30 +118,80 @@ ListView {
         property var openedMenu: null
         property bool needRestoreNavigationAfterClose: false
         property string lastOpenedMenuId: ""
+        property bool openedByHover: false
+        property string pendingMenuId: ""
+        property string switchedMenuId: ""
+        property double switchedAt: 0
 
-        function openMenu(menuId, byHover) {
+        function noteSwitched(menuId) {
+            switchedMenuId = menuId
+            switchedAt = Date.now()
+        }
+
+        function findItem(menuId) {
             for (var i = 0; i < root.count; ++i) {
                 var item = root.itemAtIndex(i) as FlatButton
                 if (Boolean(item) && item.menuId === menuId) {
-                    needRestoreNavigationAfterClose = true
-                    lastOpenedMenuId = menuId
+                    return item
+                }
+            }
+            return null
+        }
 
-                    if (!byHover) {
-                        if (menuLoader.isMenuOpened && menuLoader.parent === item) {
-                            menuLoader.close()
-                            return
-                        }
-                    }
+        function showMenu(item, menuId, byHover) {
+            needRestoreNavigationAfterClose = true
+            lastOpenedMenuId = menuId
+            openedByHover = Boolean(byHover)
+            menuLoader.menuId = menuId
+            menuLoader.parent = item
+            menuLoader.accessibleName = item.title
 
-                    menuLoader.menuId = menuId
-                    menuLoader.parent = item
-                    menuLoader.accessibleName = item.title
+            Qt.callLater(menuLoader.open, item.item.subitems)
+        }
 
-                    Qt.callLater(menuLoader.open, item.item.subitems)
-
+        function openMenu(menuId, byHover) {
+            if (!byHover && menuId === switchedMenuId) {
+                switchedMenuId = ""
+                if (Date.now() - switchedAt < 500) {
                     return
                 }
             }
+            var item = findItem(menuId)
+            if (!item) {
+                return
+            }
+
+            if (!byHover && menuLoader.isMenuOpened && menuLoader.parent === item) {
+                // A touch press synthesizes hover before click. When that
+                // hover opened this very menu, the following click must keep
+                // it open instead of closing it and reopening on the next tap.
+                if (openedByHover) {
+                    openedByHover = false
+                    return
+                }
+                menuLoader.close()
+                return
+            }
+
+            if (menuLoader.isMenuOpened) {
+                // Keep the same popup window and just point it at the sibling
+                // menu; closing and recreating it makes the next touch be lost
+                // on Android. Fall back to close/reopen if the menu is not open.
+                lastOpenedMenuId = menuId
+                openedByHover = Boolean(byHover)
+                menuLoader.menuId = menuId
+                menuLoader.parent = item
+                menuLoader.accessibleName = item.title
+                if (menuLoader.switchMenu(item, item.item.subitems)) {
+                    appMenuModel.openedMenuId = menuId
+                    return
+                }
+                pendingMenuId = menuId
+                menuLoader.close()
+                return
+            }
+
+            showMenu(item, menuId, byHover)
         }
 
         function hasNavigatedItem() {
@@ -187,6 +268,9 @@ ListView {
         }
 
         mouseArea.onHoveredChanged: {
+            if (Qt.platform.os === "android") {
+                return
+            }
             if (!mouseArea.containsMouse) {
                 return
             }
@@ -225,6 +309,19 @@ ListView {
 
         onClosed: {
             appMenuModel.openedMenuId = ""
+            prv.openedByHover = false
+            if (prv.pendingMenuId !== "") {
+                var pendingId = prv.pendingMenuId
+                prv.pendingMenuId = ""
+                Qt.callLater(function() {
+                    if (!menuLoader.isMenuOpened) {
+                        var item = prv.findItem(pendingId)
+                        if (item) {
+                            prv.showMenu(item, pendingId, false)
+                        }
+                    }
+                })
+            }
         }
     }
 }

@@ -355,11 +355,8 @@ static bool androidSafCopyToFile(const QString& uriStr, const QString& localPath
             ok = false;
             break;
         }
-        if (n < 0) {
-            ok = false;
-            break;
-        }
-        if (n == 0) {
+        if (n <= 0) {
+            // -1 is normal EOF for InputStream.read(); keep ok=true here.
             break;
         }
         QByteArray data;
@@ -567,9 +564,27 @@ static QString androidPublicDownloadsPath()
     return path;
 }
 
+static int androidSdkInt()
+{
+    return QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
+}
+
 static bool androidIsAllFilesAccessGranted()
 {
-    return QJniObject::callStaticMethod<jboolean>("android/os/Environment", "isExternalStorageManager", "()Z");
+    // Ask the activity so the check is valid on every supported API level:
+    // Android 11+ uses Environment.isExternalStorageManager(), Android 8-10
+    // checks the READ/WRITE_EXTERNAL_STORAGE runtime permissions instead.
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) {
+        return false;
+    }
+    const jboolean granted = context.callMethod<jboolean>("isStorageAccessGranted", "()Z");
+    QJniEnvironment env;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return granted;
 }
 
 //! Score files are non-media and cannot be read through READ_EXTERNAL_STORAGE on
@@ -578,36 +593,13 @@ static void androidRequestAllFilesAccess()
 {
     QJniEnvironment env;
     QJniObject context = QNativeInterface::QAndroidApplication::context();
-
-    // ColorOS resolves none of the MANAGE_APP_ALL_FILES actions (silently for
-    // the app-specific one), but always handles the app details page; from
-    // there the toggle lives at 权限管理 → 其他权限 → 特殊应用权限.
-    const char* actions[] = {
-        "android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS",           // app details (works on ColorOS)
-        "android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", // direct toggle on stock Android
-        "android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION"      // generic list
-    };
-    const QString packageName = context.isValid()
-                                ? context.callObjectMethod("getPackageName", "()Ljava/lang/String;").toString()
-                                : QStringLiteral("org.musescore.studio.android");
-    for (const char* action : actions) {
-        QJniObject intent("android/content/Intent");
-        intent.callObjectMethod("setAction", "(Ljava/lang/String;)Landroid/content/Intent;",
-                                QJniObject::fromString(action).object<jstring>());
-        const bool appSpecific = strcmp(action, "android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS") == 0
-                                 || strcmp(action, "android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION") == 0;
-        if (appSpecific) {
-            intent.callObjectMethod("setData", "(Landroid/net/Uri;)Landroid/content/Intent;",
-                                    QJniObject::callStaticObjectMethod("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;",
-                                                                       QJniObject::fromString("package:" + packageName).object<jstring>()).object<jobject>());
-        }
-        context.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object<jobject>());
-        if (androidSafClearException(env, true)) {
-            LOGI() << "ANDROID all-files access settings requested via" << action;
-            return;
-        }
+    if (!context.isValid()) {
+        LOGE() << "ANDROID could not open all-files access settings: no context";
+        return;
     }
-    LOGE() << "ANDROID could not open all-files access settings";
+    context.callMethod<void>("openAllFilesAccessSettings", "()V");
+    androidSafClearException(env);
+    LOGI() << "ANDROID requested all-files access settings";
 }
 
 //! Build the shared-storage path for a MediaStore-backed document URI
@@ -737,7 +729,18 @@ static io::path_t androidStageOpenedUri(const QString& value, const std::vector<
     const QString suffix = androidSafFirstFilterSuffix(filter);
     if (name.isEmpty()) {
         name = QString("score_%1%2").arg(++s_safOpenSeq).arg(suffix.isEmpty() ? ".mscz" : suffix);
-    } else if (!suffix.isEmpty() && !name.endsWith(suffix, Qt::CaseInsensitive)) {
+    } else if (name.endsWith(".bin", Qt::CaseInsensitive)) {
+        // DocumentsUI appends .bin for MIME types it does not know. Strip the
+        // synthetic suffix and keep the real extension when one is present
+        // (e.g. foo.musicxml.bin -> foo.musicxml); only fall back to the filter
+        // suffix when there is no usable extension left.
+        name.chop(4);
+        if (name.isEmpty()) {
+            name = QString("score_%1%2").arg(++s_safOpenSeq).arg(suffix.isEmpty() ? ".mscz" : suffix);
+        } else if (!suffix.isEmpty() && !name.contains('.')) {
+            name += suffix;
+        }
+    } else if (!suffix.isEmpty() && !name.contains('.')) {
         name += suffix;
     }
 
@@ -1288,6 +1291,31 @@ io::path_t Interactive::selectSavingFileSync(const std::string& title, const io:
         name = base + defaultSuffix;
     }
 
+    if (!androidIsAllFilesAccessGranted() && androidSdkInt() >= 29) {
+        // Android 11+ without all-files access (and stock Android devices that
+        // do not grant it): direct writes into /storage/emulated/0/Download
+        // are rejected. MediaStore lets the app create its own document in
+        // Downloads without any special permission; save into app-private
+        // staging storage and copy it into that document afterwards.
+        const QString suffix = QFileInfo(name).suffix();
+        const QString stem = suffix.isEmpty() ? name : name.left(name.size() - suffix.length() - 1);
+        QString candidateName = name;
+        int counter = 1;
+        while (!androidSafMediaStoreUriForName(candidateName, QStringLiteral("Download/")).isEmpty()) {
+            candidateName = stem + QString(" (%1)").arg(counter) + (suffix.isEmpty() ? QString() : "." + suffix);
+            ++counter;
+        }
+        const QString uri = androidSafCreateDocument(candidateName, QStringLiteral("Download/"));
+        if (!uri.isEmpty()) {
+            const io::path_t staged = androidStageSaveUri(uri, io::path_t(downloads + "/" + candidateName), filter);
+            if (!staged.empty()) {
+                LOGI() << "ANDROID saving file to Downloads via MediaStore:" << candidateName;
+                return staged;
+            }
+        }
+        LOGW() << "ANDROID MediaStore save target unavailable, trying direct path:" << candidateName;
+    }
+
     if (!QDir().mkpath(downloads)) {
         LOGE() << "ANDROID failed to create public Downloads folder:" << downloads;
         return io::path_t();
@@ -1325,6 +1353,16 @@ io::path_t Interactive::selectSavingFileSync(const std::string& title, const io:
 }
 
 #ifdef Q_OS_ANDROID
+io::path_t Interactive::stageAndroidContentUri(const QString& uri) const
+{
+    static const std::vector<std::string> filter = { "MuseScore files (*.mscz)" };
+    io::path_t path = androidStageOpenedUri(uri, filter);
+    if (!path.empty()) {
+        LOGI() << "ANDROID staged external content URI:" << uri << "->" << path.toQString();
+    }
+    return path;
+}
+
 bool Interactive::isAndroidSafStagedPath(const io::path_t& path) const
 {
     return path.toQString().startsWith(SAF_STAGING_DIR + QStringLiteral("/"));

@@ -232,6 +232,10 @@ FocusScope {
                     notationView.pinchToZoom(scale, pos)
                 }
 
+                onPanBy: function(dx, dy) {
+                    notationView.panByScreenDelta(dx, dy)
+                }
+
                 onScrollHorizontal: function(newPos) {
                     notationView.scrollHorizontal(newPos)
                 }

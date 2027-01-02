@@ -70,7 +70,10 @@ Item {
         anchors.left: parent.left
         anchors.leftMargin: 12
         anchors.right: parent.right
-        anchors.rightMargin: 4
+        //! NOTE Android tablets use the bottom-right corner as a system
+        //! gesture trigger (drag inward to enter windowed mode), which steals
+        //! taps on the zoom controls. Keep them inset from the edge.
+        anchors.rightMargin: Qt.platform.os === "android" ? 32 : 4
 
         height: parent.height
 

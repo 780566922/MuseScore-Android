@@ -33,6 +33,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QGuiApplication>
 #include <QScreen>
 #include <QSettings>
 
@@ -672,6 +673,13 @@ void UiConfiguration::resetFonts()
 double UiConfiguration::guiScaling() const
 {
     const QScreen* screen = mainWindow() ? mainWindow()->screen() : nullptr;
+    //! NOTE On Android the main window bridge does not expose a QScreen, so
+    //! this used to return 1 while the window is actually rendered at a high
+    //! device pixel ratio. Scale the notation canvas like on desktop HiDPI;
+    //! otherwise the score is drawn ~2.6x too small on tablets.
+    if (!screen) {
+        screen = QGuiApplication::primaryScreen();
+    }
     return screen ? screen->devicePixelRatio() : 1;
 }
 

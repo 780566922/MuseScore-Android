@@ -21,7 +21,9 @@
  */
 #pragma once
 
+#include <QElapsedTimer>
 #include <QTimer>
+#include <QPointer>
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
@@ -47,6 +49,10 @@
 #include "loopmarker.h"
 #include "continuouspanel.h"
 #include "abstractelementpopupmodel.h"
+
+class QQuickWindow;
+class QPointingDevice;
+class QMouseEvent;
 
 namespace mu::notation {
 class AbstractNotationPaintView : public muse::uicomponents::QuickPaintedView, public IControlledView, public muse::Contextable,
@@ -121,6 +127,7 @@ public:
     void scale(qreal factor, const muse::PointF& pos, bool overrideZoomType = true);
 
     Q_INVOKABLE void pinchToZoom(qreal scaleFactor, const QPointF& pos);
+    Q_INVOKABLE void panByScreenDelta(qreal dx, qreal dy);
 
     bool isNoteEnterMode() const override;
 
@@ -229,6 +236,8 @@ private:
     muse::RectF correctDrawRect(const muse::RectF& rect) const;
 
     // Input
+    void processMousePress(QMouseEvent* event);
+    void flushDeferredTouchPress();
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -237,6 +246,7 @@ private:
     void hoverMoveEvent(QHoverEvent* event) override;
     void hoverLeaveEvent(QHoverEvent* event) override;
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     bool shortcutOverride(QKeyEvent* event);
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
@@ -264,6 +274,9 @@ private:
     void onPlayingChanged();
     void movePlaybackCursor(muse::midi::tick_t tick);
     bool needAdjustCanvasVerticallyWhilePlayback(const muse::RectF& cursorRect);
+    bool tryStartVerticalPlaybackPageScroll(const muse::RectF& cursorRect);
+    void updatePlaybackPanAnimation();
+    void stopPlaybackPanAnimation();
 
     void onPlaybackCursorRectChanged();
 
@@ -303,12 +316,38 @@ private:
     bool m_isSmoothPanningEnabled = false;
     QTimer m_enableAutoScrollTimer;
 
+    //! Smooth page-flip pan used by the vertical continuous view while playing:
+    //! when the playhead reaches the second-to-last visible system, the view is
+    //! eased upwards until that system sits at the top, like Guitar Pro.
+    bool m_playbackPanActive = false;
+    QElapsedTimer m_playbackPanClock;
+    qint64 m_playbackPanLastTickMs = -1;
+    qreal m_playbackPanDurationMs = 0.0;
+    muse::PointF m_playbackPanFrom;
+    muse::PointF m_playbackPanTo;
+
     PopupModelType m_currentElementPopupType = PopupModelType::TYPE_UNDEFINED;
     bool m_isContextMenuOpen = false;
 
     QTimer m_contextMenuLongPressTimer;
     QPointF m_contextMenuPressPos;
     bool m_contextMenuLongPressTriggered = false;
+    QPointer<QQuickWindow> m_touchWatchWindow;
+    bool m_multiTouchSequence = false;
+
+    // A touch press in note input mode is held for a short moment so a
+    // two-finger pan can cancel it before it is interpreted as a note entry.
+    QTimer m_deferredTouchPressTimer;
+    bool m_touchPressPending = false;
+    bool m_touchGestureCancelled = false;
+    QPointF m_deferredTouchPressPos;
+    QPointF m_deferredTouchPressScenePos;
+    QPointF m_deferredTouchPressGlobalPos;
+    Qt::MouseButton m_deferredTouchPressButton = Qt::NoButton;
+    Qt::MouseButtons m_deferredTouchPressButtons;
+    Qt::KeyboardModifiers m_deferredTouchPressModifiers;
+    Qt::MouseEventSource m_deferredTouchPressSource = Qt::MouseEventNotSynthesized;
+    const QPointingDevice* m_deferredTouchPressDevice = nullptr;
 
     muse::RectF m_shadowNoteRect;
 

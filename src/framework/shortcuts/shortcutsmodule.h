@@ -39,6 +39,7 @@ public:
     void registerApi() override;
     void onInit(const IApplication::RunMode& mode) override;
     void onAllInited(const IApplication::RunMode& mode) override;
+    void onStartApp() override;
 
 private:
     std::shared_ptr<ShortcutsController> m_shortcutsController;

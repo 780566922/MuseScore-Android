@@ -30,9 +30,11 @@ class DummyMidiOutPort : public IMidiOutPort
 public:
 
     void init();
+    void deinit();
 
     MidiDeviceList availableDevices() const override;
     async::Notification availableDevicesChanged() const override;
+    async::Notification deviceChanged() const override;
 
     Ret connect(const MidiDeviceID& deviceID) override;
     void disconnect() override;

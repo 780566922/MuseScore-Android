@@ -25,6 +25,28 @@
 
 using namespace muse::ipc;
 
+#ifdef Q_OS_ANDROID
+// Android's seccomp policy rejects SysV semaphores (semget/SIGSYS), and the
+// Android port runs in single-process mode, so the IPC lock is a no-op there.
+IpcLock::IpcLock(const QString& name)
+{
+    Q_UNUSED(name);
+}
+
+IpcLock::~IpcLock()
+{
+}
+
+bool IpcLock::lock()
+{
+    return true;
+}
+
+bool IpcLock::unlock()
+{
+    return true;
+}
+#else
 IpcLock::IpcLock(const QString& name)
 {
     m_locker = new QSystemSemaphore("musescore-" + name, 1 /*allowed lock count*/, QSystemSemaphore::Open);
@@ -44,3 +66,4 @@ bool IpcLock::unlock()
 {
     return m_locker->release();
 }
+#endif

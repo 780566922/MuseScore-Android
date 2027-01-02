@@ -188,16 +188,21 @@ void WindowView::showView()
         m_view->setFlag(Qt::WindowDoesNotAcceptFocus);
     }
 
-    assert(m_parentWindow);
-    m_view->setTransientParent(m_parentWindow);
+    if (m_parentWindow) {
+        m_view->setTransientParent(m_parentWindow);
 
-    connect(m_parentWindow, &QWindow::visibleChanged, this, [this](){
-        if (!m_view->transientParent() || !m_view->transientParent()->isVisible()) {
-            close();
-        }
-    });
+        QObject::disconnect(m_parentWindowVisibilityConn);
+        m_parentWindowVisibilityConn = connect(m_parentWindow, &QWindow::visibleChanged, this, [this](){
+            if (!m_view->transientParent() || !m_view->transientParent()->isVisible()) {
+                close();
+            }
+        });
+    } else {
+        LOGW() << "WindowView: no parent window, showing without transient parent";
+    }
 
     m_view->show();
+    m_isShown = true;
     afterShow();
 
     const QQuickItem* item = m_view->rootObject();
@@ -214,6 +219,11 @@ void WindowView::showView()
 
 void WindowView::onHidden()
 {
+    if (!m_isShown) {
+        return;
+    }
+    m_isShown = false;
+
     emit isOpenedChanged();
     emit closed(m_forceClosed);
 
@@ -422,7 +432,13 @@ void WindowView::resolveParentWindow()
             return;
         }
     }
-    setParentWindow(interactiveProvider()->topWindow());
+    if (QWindow* topWindow = interactiveProvider()->topWindow()) {
+        setParentWindow(topWindow);
+        return;
+    }
+    if (QWindow* mw = mainWindow()->qWindow()) {
+        setParentWindow(mw);
+    }
 }
 
 QScreen* WindowView::resolveScreen() const

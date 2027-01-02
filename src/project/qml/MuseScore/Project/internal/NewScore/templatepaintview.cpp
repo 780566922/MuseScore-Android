@@ -25,6 +25,11 @@
 #include "stringutils.h"
 
 #include "notation/imasternotation.h"
+#include "engraving/dom/masterscore.h"
+#include "engraving/dom/measurebase.h"
+#include "engraving/dom/score.h"
+#include "engraving/dom/text.h"
+#include "translation.h"
 
 #include "log.h"
 
@@ -112,6 +117,29 @@ void TemplatePaintView::onNotationSetup()
     if (!ret) {
         LOGE() << ret.toString();
         return;
+    }
+
+    // The built-in template score carries its English title in a title frame.
+    // Show the localized template name in the live preview so the preview does
+    // not stay English when the UI language is Chinese (or any other).
+    if (m_notationProject && m_notationProject->masterNotation()) {
+        if (mu::engraving::Score* score = m_notationProject->masterNotation()->masterScore()) {
+            if (mu::engraving::MeasureBase* mb = score->first(); mb && mb->isVBox()) {
+                for (mu::engraving::EngravingItem* e : mb->el()) {
+                    if (!e->isText()) {
+                        continue;
+                    }
+                    mu::engraving::Text* t = mu::engraving::toText(e);
+                    const QString text = t->plainText().toQString();
+                    const QString translated = muse::qtrc("project/template", text.toUtf8().data());
+                    if (!translated.isEmpty() && translated != text) {
+                        t->setPlainText(translated);
+                        t->triggerLayout();
+                    }
+                }
+            }
+            score->doLayout();
+        }
     }
 
     setNotation(m_notationProject->masterNotation()->notation());

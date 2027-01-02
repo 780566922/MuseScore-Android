@@ -34,6 +34,11 @@ Item {
 
     property string preferredScoreCreationMode: ""
 
+    function applyPreferredScoreCreationMode() {
+        bar.applyPreferredMode()
+        bar.completed = true
+    }
+
     readonly property Item currentPage: pageLoader.item as Item
     property string description: Boolean(currentPage) ? currentPage.description : ""
 
@@ -136,7 +141,7 @@ Item {
             navigation.column: 1
         }
 
-        Component.onCompleted: {
+        function applyPreferredMode() {
             switch(root.preferredScoreCreationMode) {
             case "FromInstruments":
                 currentIndex = 0
@@ -145,9 +150,8 @@ Item {
                 currentIndex = 1
                 break
             }
-
-            bar.completed = true
         }
+
     }
 
     Loader {

@@ -198,6 +198,7 @@ public:
 
     void addBoxes(BoxType boxType, int count, AddBoxesTarget target) override;
     void addBoxes(BoxType boxType, int count, int beforeBoxIndex, bool moveSignaturesClef = true) override;
+    void appendMeasures(int count) override;
 
     void copySelection() override;
     void copyLyrics() override;

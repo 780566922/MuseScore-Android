@@ -20,12 +20,20 @@
 #include <cmath>
 
 #include <QHoverEvent>
+#include <QDateTime>
+#include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPolygonF>
 #include <QQuickWindow>
+#include <QSGFlatColorMaterial>
+#include <QSGGeometry>
+#include <QSGGeometryNode>
 #include <QWheelEvent>
 #include <QtGui/qevent.h>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 #include "engraving/dom/measure.h"
 #include "engraving/dom/repeatlist.h"
@@ -38,6 +46,7 @@
 #include "notation/imasternotation.h"
 #include "notation/inotation.h"
 #include "notation/inotationplayback.h"
+#include "notation/inotationinteraction.h"
 #include "notation/inotationelements.h" // IWYU pragma: keep
 #include "translation.h"
 
@@ -68,16 +77,18 @@ static constexpr double ZOOM_STEP = 1.5;
 //! that is shown whole.
 static constexpr double DEFAULT_AUDIO_VIEW_SECONDS = 8.0;
 
-//! The playhead is a narrow child item of its own so moving it only repaints a
-//! strip a few pixels wide instead of the whole track.
+//! The playhead is a narrow child item of its own. It is a plain scene-graph
+//! item with a flat-coloured geometry node rather than a QQuickPaintedItem:
+//! moving a line across the waveform at display refresh rate should only
+//! update a transform/geometry, not paint and upload a texture every frame.
 static constexpr double CURSOR_ITEM_WIDTH = 14.0;
 
 namespace mu::notation {
-class AudioClipCursorItem : public QQuickPaintedItem
+class AudioClipCursorItem : public QQuickItem
 {
 public:
     explicit AudioClipCursorItem(QQuickItem* parent)
-        : QQuickPaintedItem(parent)
+        : QQuickItem(parent)
     {
         setAcceptedMouseButtons(Qt::NoButton);
         setAcceptHoverEvents(false);
@@ -95,23 +106,52 @@ public:
         update();
     }
 
-    void paint(QPainter* painter) override
+    QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) override
     {
         if (width() <= 0.0 || height() <= 0.0 || m_color.alpha() == 0) {
-            return;
+            delete oldNode;
+            return nullptr;
         }
 
-        const double x = width() * 0.5;
+        QSGGeometryNode* node = static_cast<QSGGeometryNode*>(oldNode);
+        if (!node) {
+            node = new QSGGeometryNode;
+            QSGGeometry* geometry = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), 9);
+            geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+            geometry->setLineWidth(1.0f);
+            node->setGeometry(geometry);
+            node->setFlag(QSGNode::OwnsGeometry);
+            QSGFlatColorMaterial* material = new QSGFlatColorMaterial;
+            node->setMaterial(material);
+            node->setFlag(QSGNode::OwnsMaterial);
+        }
 
-        painter->setRenderHint(QPainter::Antialiasing, true);
-        painter->setPen(QPen(m_color, 1.5));
-        painter->drawLine(QLineF(x, 0.0, x, height()));
+        const float w = float(width());
+        const float h = float(height());
+        const float cx = w * 0.5f;
+        const float halfBar = 0.85f;
+        const float headHalf = 4.0f;
+        const float headHeight = 5.6f;
 
-        const double size = 4.0;
-        const QPolygonF head = { QPointF(x - size, 0.0), QPointF(x + size, 0.0), QPointF(x, size * 1.4) };
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(m_color);
-        painter->drawPolygon(head);
+        QSGGeometry::Point2D* v = node->geometry()->vertexDataAsPoint2D();
+        // Playhead bar.
+        v[0].set(cx - halfBar, 0.0f);
+        v[1].set(cx + halfBar, 0.0f);
+        v[2].set(cx - halfBar, h);
+        v[3].set(cx + halfBar, 0.0f);
+        v[4].set(cx + halfBar, h);
+        v[5].set(cx - halfBar, h);
+        // Little downward-pointing head at the top.
+        v[6].set(cx - headHalf, 0.0f);
+        v[7].set(cx + headHalf, 0.0f);
+        v[8].set(cx, headHeight);
+
+        QSGFlatColorMaterial* material = static_cast<QSGFlatColorMaterial*>(node->material());
+        material->setColor(m_color);
+
+        node->geometry()->markVertexDataDirty();
+        node->markDirty(QSGNode::DirtyGeometry | QSGNode::DirtyMaterial);
+        return node;
     }
 
 private:
@@ -134,7 +174,10 @@ AudioClipTrackView::AudioClipTrackView(QQuickItem* parent)
     m_cursorItem->setZ(1.0);
 
 #ifdef Q_OS_ANDROID
-    m_playbackCursorTimer.setInterval(33); // ~30 fps is plenty for a line on a tablet
+    // The waveform cursor is only a visual alignment aid. Keep it at ~30 fps so
+    // it does not force extra full-scene frames on 120/144 Hz displays (the score
+    // cursor itself runs at ~43 fps), which doubled playback CPU usage before.
+    m_playbackCursorTimer.setInterval(33);
 #else
     m_playbackCursorTimer.setInterval(23); // ~43 fps, as the score's own cursor
 #endif
@@ -145,6 +188,10 @@ AudioClipTrackView::AudioClipTrackView(QQuickItem* parent)
     m_longPressTimer.setSingleShot(true);
     m_longPressTimer.setInterval(550);
     connect(&m_longPressTimer, &QTimer::timeout, this, &AudioClipTrackView::onLongPress);
+
+    m_notationRebuildTimer.setSingleShot(true);
+    m_notationRebuildTimer.setInterval(100);
+    connect(&m_notationRebuildTimer, &QTimer::timeout, this, &AudioClipTrackView::rebuild);
 }
 
 void AudioClipTrackView::componentComplete()
@@ -152,10 +199,22 @@ void AudioClipTrackView::componentComplete()
     QQuickPaintedItem::componentComplete();
 
     if (globalContext()) {
-        globalContext()->currentNotationChanged().onNotify(this, [this]() {
+        auto subscribeNotation = [this]() {
+            if (INotationPtr notation = globalContext()->currentNotation()) {
+                notation->notationChanged().onNotify(this, [this]() {
+                    m_notationRebuildTimer.start();
+                }, Asyncable::Mode::SetReplace);
+            }
+        };
+
+        subscribeNotation();
+
+        globalContext()->currentNotationChanged().onNotify(this, [this, subscribeNotation]() {
+            m_notationRebuildTimer.stop();
             m_viewInitialised = false;
             m_clipSource.clear();
             m_clipTotalSec = 0.0;
+            subscribeNotation();
             rebuild();
         });
 
@@ -223,6 +282,11 @@ void AudioClipTrackView::rebuild()
     m_barTicks.clear();
     m_barNumbers.clear();
     m_beatTicks.clear();
+    m_barBpms.clear();
+    m_bpmChangeCells.clear();
+    m_bpmChangeValues.clear();
+    m_realMeasureCount = 0;
+    m_realBeatCount = 0;
     m_dragMode = DragMode::None;
     m_dragDeltaTicks = 0;
     m_longPressTimer.stop();
@@ -231,6 +295,8 @@ void AudioClipTrackView::rebuild()
     m_touchPinch = false;
     m_touchSuppressed = false;
     m_pinchPrevDistance = 0.0;
+    m_plusPressed = false;
+    m_plusCell = -1;
 
     if (waveProvider()) {
         m_wave = waveProvider()->clipWave(CLIP_WAVE_BUCKETS);
@@ -263,6 +329,7 @@ void AudioClipTrackView::rebuild()
         const RepeatList& repeatList = score->repeatList(expandRepeats);
 
         int playedEndTick = 0;
+        int lastTicksPerBeat = Constants::DIVISION;
         for (const RepeatSegment* segment : repeatList) {
             int utick = segment->utick;
             for (const Measure* measure : segment->measureList()) {
@@ -277,6 +344,7 @@ void AudioClipTrackView::rebuild()
 
                 m_barTicks.push_back(from);
                 m_barNumbers.push_back(measure->no() + 1);
+                m_barBpms.push_back(score->tempo(measure->tick()).val * 60.0);
 
                 //! NOTE A beat is a beat of the time signature: an eighth in 6/8,
                 //! say, and a quarter in 4/4. A measure that has not been given one
@@ -289,6 +357,7 @@ void AudioClipTrackView::rebuild()
                 for (int beat = from + ticksPerBeat; beat < to; beat += ticksPerBeat) {
                     m_beatTicks.push_back(beat);
                 }
+                lastTicksPerBeat = ticksPerBeat;
             }
 
             playedEndTick = std::max(playedEndTick, utick);
@@ -297,12 +366,60 @@ void AudioClipTrackView::rebuild()
         if (playedEndTick > 0) {
             m_scoreEndTick = playedEndTick;
         }
-    }
 
-    // The end of the played score is drawn as a bar line too, but it is a
-    // boundary, not another bar, so it gets no bar number.
-    if (!m_barTicks.empty()) {
-        m_barTicks.push_back(m_scoreEndTick);
+        m_realMeasureCount = m_barNumbers.size();
+        m_realBeatCount = m_beatTicks.size();
+
+        //! NOTE Remember where the tempo changes along the played measures. The
+        //! first measure always carries its effective BPM (120 if the score has no
+        //! tempo mark); after that a label only appears where the value actually
+        //! changes - e.g. 80 on measure 1, then 100 on measure 10.
+        double previousBpm = -1.0;
+        for (size_t index = 0; index < m_realMeasureCount && index < m_barBpms.size(); ++index) {
+            const double bpm = m_barBpms[index];
+            if (previousBpm < 0.0 || std::abs(bpm - previousBpm) > 0.05) {
+                m_bpmChangeCells.push_back(int(index));
+                m_bpmChangeValues.push_back(bpm);
+                previousBpm = bpm;
+            }
+        }
+
+        // The end of the played score is drawn as a bar line too, but it is a
+        // boundary, not another bar, so it gets no bar number.
+        if (!m_barTicks.empty()) {
+            m_barTicks.push_back(m_scoreEndTick);
+        }
+
+        //! NOTE The audio is laid out on the same beat grid as the score. Where
+        //! it runs past the last measure the grid keeps going at the last
+        //! measure's tempo, dimmed, so the end of the audio is still readable as
+        //! measures and can be filled in with one press of "+".
+        const int clipEnd = m_wave.isValid() ? m_wave.endTick : 0;
+        if (clipEnd > m_scoreEndTick && m_realMeasureCount > 0) {
+            int measureTicks = m_barTicks[m_realMeasureCount] - m_barTicks[m_realMeasureCount - 1];
+            if (measureTicks <= 0) {
+                measureTicks = TICKS_PER_WHOLE_NOTE;
+            }
+
+            const long long rawVirtualCount = (static_cast<long long>(clipEnd) - m_scoreEndTick
+                                               + measureTicks - 1) / measureTicks;
+            const int virtualCount = int(std::min<long long>(rawVirtualCount, 10000));
+            if (virtualCount > 0) {
+                // The boundary becomes the start of the first extra cell.
+                m_barTicks.pop_back();
+                int lastNumber = m_barNumbers.empty() ? 0 : m_barNumbers.back();
+                for (int extra = 0; extra < virtualCount; ++extra) {
+                    const int from = m_scoreEndTick + extra * measureTicks;
+                    const int to = from + measureTicks;
+                    m_barTicks.push_back(from);
+                    m_barNumbers.push_back(++lastNumber);
+                    for (int beat = from + lastTicksPerBeat; beat < to; beat += lastTicksPerBeat) {
+                        m_beatTicks.push_back(beat);
+                    }
+                }
+                m_barTicks.push_back(m_scoreEndTick + virtualCount * measureTicks);
+            }
+        }
     }
 
     const int clipStart = m_wave.isValid() ? m_wave.startTick : 0;
@@ -313,6 +430,9 @@ void AudioClipTrackView::rebuild()
     //! be seen to have gone, and dragged back.
     m_contentFromTick = std::min(0, clipStart);
     m_contentToTick = std::max(m_scoreEndTick, clipEnd);
+    if (!m_barTicks.empty()) {
+        m_contentToTick = std::max(m_contentToTick, m_barTicks.back());
+    }
 
     if (m_contentToTick <= m_contentFromTick) {
         m_contentToTick = m_contentFromTick + Constants::DIVISION * 4;
@@ -800,14 +920,160 @@ void AudioClipTrackView::paintGridContent(QPainter* painter)
         painter->fillRect(QRectF(0.0, 0.0, width(), top), rulerTint);
         painter->setPen(QPen(m_beatLineColor, 1.0));
         painter->drawLine(QPointF(0.0, top), QPointF(width(), top));
+
+        //! NOTE Beyond the last score measure the ruler also greys a little, so
+        //! the part of the audio still waiting for measures reads as unfinished.
+        if (m_scoreEndTick > 0 && m_wave.endTick > m_scoreEndTick) {
+            const double dimX = std::clamp(xForTick(double(m_scoreEndTick)), 0.0, double(width()));
+            if (dimX < double(width())) {
+                QColor dimTint(110, 116, 130);
+                dimTint.setAlpha(28);
+                painter->fillRect(QRectF(dimX, 0.0, double(width()) - dimX, top), dimTint);
+            }
+        }
     }
 
     //! NOTE The beat and bar grid sits over the wave, so it can still be read
     //! across the loudest parts of the clip. Beats are dashed and kept below the
-    //! ruler; bars are a little heavier and run through it as separators.
-    paintMarks(painter, m_beatTicks, m_beatLineColor, 1.0, top + 1.0, Qt::CustomDashLine);
-    paintMarks(painter, m_barTicks, m_barLineColor, 1.7, 0.0);
+    //! ruler; bars are a little heavier and run through it as separators. The
+    //! part beyond the score is kept dimmer so real and not-yet-real measures
+    //! are told apart at a glance.
+    QColor dimBeat = m_beatLineColor;
+    dimBeat.setAlphaF(m_beatLineColor.alphaF() * 0.5);
+    QColor dimBar = m_barLineColor;
+    dimBar.setAlphaF(m_barLineColor.alphaF() * 0.45);
+
+    const size_t realBeats = std::min(m_beatTicks.size(), m_realBeatCount);
+    paintMarks(painter, m_beatTicks, 0, realBeats, m_beatLineColor, 1.0, top + 1.0, Qt::CustomDashLine);
+    paintMarks(painter, m_beatTicks, realBeats, m_beatTicks.size(), dimBeat, 1.0, top + 1.0, Qt::CustomDashLine);
+
+    const size_t totalCells = m_barTicks.empty() ? 0 : m_barTicks.size() - 1;
+    const size_t realBarLines = std::min(m_barTicks.size(), m_realMeasureCount + 1);
+    paintMarks(painter, m_barTicks, 0, realBarLines, m_barLineColor, 1.7, 0.0);
+    paintMarks(painter, m_barTicks, realBarLines, m_barTicks.size(), dimBar, 1.4, 0.0);
     paintBarNumbers(painter);
+    paintTempoMarks(painter);
+
+    //! NOTE Only the last grid cell - the end of the audio - carries a "+". It
+    //! appears only while the audio runs past the last real measure and puts in
+    //! exactly the measures needed for the score to reach the audio's end.
+    if (totalCells > 0 && rulerHeight() >= 12.0) {
+        QPointF center;
+        if (plusButtonCenter(int(totalCells - 1), center)) {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            const double radius = 6.5;
+            QColor fill = m_clipColor;
+            fill.setAlpha(235);
+            painter->setPen(QPen(QColor(255, 255, 255, 230), 1.2));
+            painter->setBrush(fill);
+            painter->drawEllipse(center, radius, radius);
+
+            painter->setPen(QPen(QColor(255, 255, 255), 1.7, Qt::SolidLine, Qt::RoundCap));
+            painter->drawLine(QPointF(center.x() - 3.0, center.y()), QPointF(center.x() + 3.0, center.y()));
+            painter->drawLine(QPointF(center.x(), center.y() - 3.0), QPointF(center.x(), center.y() + 3.0));
+            painter->restore();
+        }
+    }
+}
+
+bool AudioClipTrackView::plusButtonCenter(int cellIndex, QPointF& center) const
+{
+    if (!m_wave.isValid() || m_wave.endTick <= m_scoreEndTick || m_barTicks.size() < 2) {
+        return false;
+    }
+
+    const size_t cellCount = m_barTicks.size() - 1;
+    if (cellIndex < 0 || size_t(cellIndex) != cellCount - 1) {
+        return false;
+    }
+
+    const double left = xForTick(double(m_barTicks[size_t(cellIndex)]));
+    const double right = xForTick(double(m_barTicks[size_t(cellIndex) + 1]));
+    if (!std::isfinite(left) || !std::isfinite(right)) {
+        return false;
+    }
+
+    //! NOTE The button sits on the right edge of the last cell: it only comes
+    //! into sight once the view has been brought to the end of the audio.
+    if (right <= 0.0 || left >= double(width()) || right > double(width()) + 0.5) {
+        return false;
+    }
+
+    const double ruler = rulerHeight();
+    if (ruler < 12.0) {
+        return false;
+    }
+
+    const double maxCx = std::max(16.0, double(width()) - 16.0);
+    const double cellWidth = right - left;
+    const double cx = cellWidth < 28.0
+                      ? std::clamp((left + right) * 0.5, 16.0, maxCx)
+                      : std::clamp(right - 10.0, 16.0, maxCx);
+    if (cx < 0.0 || cx > double(width())) {
+        return false;
+    }
+
+    center = QPointF(cx, ruler * 0.5);
+    return true;
+}
+
+int AudioClipTrackView::plusButtonAt(const QPointF& pos) const
+{
+    if (!m_wave.isValid() || m_barTicks.size() < 2) {
+        return -1;
+    }
+
+    const int last = int(m_barTicks.size() - 2);
+    QPointF center;
+    if (plusButtonCenter(last, center)
+        && std::hypot(pos.x() - center.x(), pos.y() - center.y()) < 22.0) {
+        return last;
+    }
+
+    return -1;
+}
+
+void AudioClipTrackView::activatePlus(int cellIndex)
+{
+    Q_UNUSED(cellIndex);
+
+    //! NOTE A double tap on the "+" is still one request: without this the
+    //! second tap would land on the refreshed button and add an extra empty
+    //! measure right after the score had already reached the end of the audio.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - m_lastPlusActivationMs < 350) {
+        return;
+    }
+    m_lastPlusActivationMs = now;
+
+    appendMeasuresToAudioEnd();
+}
+
+void AudioClipTrackView::appendMeasuresToAudioEnd()
+{
+    const INotationPtr notation = globalContext() ? globalContext()->currentNotation() : nullptr;
+    const Score* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
+    if (!score || !m_wave.isValid()) {
+        return;
+    }
+
+    const Measure* lastMeasure = score->lastMeasureMM();
+    int measureTicks = lastMeasure ? lastMeasure->ticks().ticks() : 0;
+    if (measureTicks <= 0) {
+        measureTicks = TICKS_PER_WHOLE_NOTE;
+    }
+
+    //! NOTE Only the measures still missing before the audio's end are added.
+    //! When the audio already fits inside the score there is nothing for "+"
+    //! to do; empty measures are added the normal way from the measure menu.
+    const int remaining = m_wave.endTick - m_scoreEndTick;
+    if (remaining <= 0) {
+        return;
+    }
+
+    const int count = std::clamp(int((remaining + measureTicks - 1) / measureTicks), 1, 2000);
+    notation->interaction()->appendMeasures(count);
 }
 
 void AudioClipTrackView::ensureWaveLayer()
@@ -980,6 +1246,21 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
         painter->drawLine(QPointF(left, centerY), QPointF(right, centerY));
     }
 
+    //! NOTE Beyond the last score measure the clip and the wave under it are
+    //! veiled towards the background so the part waiting to be turned into
+    //! measures is visibly dimmer; the grid is painted after this, on top.
+    if (m_wave.endTick > m_scoreEndTick && m_scoreEndTick >= 0) {
+        const double dimFrom = std::clamp(xForTick(double(m_scoreEndTick)), 0.0, double(width()));
+        const double dimTo = std::clamp(xForTick(clipEnd), 0.0, double(width()));
+        if (dimTo > dimFrom) {
+            QColor veil = m_backgroundColor;
+            veil.setAlpha(135);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(veil);
+            painter->drawRect(QRectF(dimFrom, 0.0, dimTo - dimFrom, height()));
+        }
+    }
+
     ensureGridCache();
     painter->setRenderHint(QPainter::Antialiasing, false);
     if (!m_gridCache.isNull()) {
@@ -1000,8 +1281,13 @@ void AudioClipTrackView::paintStaticContent(QPainter* painter)
 }
 
 void AudioClipTrackView::paintMarks(QPainter* painter, const std::vector<int>& ticks,
+                                    size_t firstIndex, size_t lastIndex,
                                     const QColor& color, double lineWidth, double inset, Qt::PenStyle style) const
 {
+    if (firstIndex >= lastIndex || lastIndex > ticks.size()) {
+        return;
+    }
+
     //! NOTE A score long enough, or a zoom far enough out, for the marks to fall
     //! closer together than they can be told apart is drawn without them, rather
     //! than as a solid band.
@@ -1009,14 +1295,16 @@ void AudioClipTrackView::paintMarks(QPainter* painter, const std::vector<int>& t
 
     //! NOTE The marks are written down in the order they fall, so the ones off
     //! either side of the view can be skipped over rather than gone through.
-    const auto first = std::lower_bound(ticks.begin(), ticks.end(), m_viewFromTick);
+    const auto begin = ticks.begin() + firstIndex;
+    const auto end = ticks.begin() + lastIndex;
+    const auto first = std::lower_bound(begin, end, m_viewFromTick);
 
     QVector<QLineF> lines;
-    lines.reserve(int(std::distance(first, ticks.end())));
+    lines.reserve(int(std::distance(first, end)));
 
     double lastX = -1e9;
 
-    for (auto it = first; it != ticks.end(); ++it) {
+    for (auto it = first; it != end; ++it) {
         const double x = xForTick(double(*it));
 
         if (x > double(width())) {
@@ -1068,9 +1356,11 @@ void AudioClipTrackView::paintBarNumbers(QPainter* painter) const
     font.setPixelSize(int(std::clamp(ruler * 0.58, 9.0, 12.0)));
     font.setWeight(QFont::DemiBold);
     painter->setFont(font);
-    painter->setPen(m_labelColor);
 
     double lastX = -1e9;
+
+    QColor dimLabel = m_labelColor;
+    dimLabel.setAlphaF(m_labelColor.alphaF() * 0.45);
 
     const size_t numberCount = std::min(m_barTicks.size(), m_barNumbers.size());
     for (size_t index = firstIndex; index < numberCount; ++index) {
@@ -1086,8 +1376,83 @@ void AudioClipTrackView::paintBarNumbers(QPainter* painter) const
 
         lastX = x;
 
+        painter->setPen(index < m_realMeasureCount ? m_labelColor : dimLabel);
         painter->drawText(QRectF(x + 4.0, 0.0, 80.0, ruler),
                           Qt::AlignLeft | Qt::AlignVCenter, QString::number(m_barNumbers[index]));
+    }
+}
+
+void AudioClipTrackView::paintTempoMarks(QPainter* painter) const
+{
+    if (m_bpmChangeCells.empty() || m_barTicks.empty() || width() < 40.0) {
+        return;
+    }
+
+    const double ruler = rulerHeight();
+    if (ruler < 12.0) {
+        return;
+    }
+
+    QFont numberFont = painter->font();
+    numberFont.setPixelSize(int(std::clamp(ruler * 0.58, 9.0, 12.0)));
+    numberFont.setWeight(QFont::DemiBold);
+    const QFontMetricsF numberMetrics(numberFont);
+
+    QFont tempoFont = numberFont;
+    tempoFont.setPixelSize(int(std::clamp(ruler * 0.55, 9.0, 11.5)));
+
+    const QColor tempoColor(32, 104, 172);
+
+    const size_t cellCount = m_barTicks.size() - 1;
+    for (size_t index = 0; index < m_bpmChangeCells.size(); ++index) {
+        const int cell = m_bpmChangeCells[index];
+        if (cell < 0 || size_t(cell) >= cellCount || size_t(cell) >= m_barNumbers.size()) {
+            continue;
+        }
+
+        const double left = xForTick(double(m_barTicks[size_t(cell)]));
+        const double right = xForTick(double(m_barTicks[size_t(cell) + 1]));
+        if (right <= 0.0 || left >= double(width())) {
+            continue;
+        }
+
+        const double numberWidth = numberMetrics.horizontalAdvance(QString::number(m_barNumbers[size_t(cell)]));
+        const double labelLeft = left + 4.0 + numberWidth + std::max(8.0, ruler * 0.45);
+        const double available = right - labelLeft - 4.0;
+        if (available < 24.0) {
+            continue;
+        }
+
+        const double bpm = m_bpmChangeValues[index];
+        const double rounded = std::round(bpm);
+        const QString value = std::abs(bpm - rounded) < 0.05
+                              ? QString::number(int(rounded))
+                              : QString::number(bpm, 'f', 1);
+        const QString text = QStringLiteral("\u2669 = ") + value;
+
+        painter->save();
+        painter->setFont(tempoFont);
+        const QFontMetricsF tempoMetrics(tempoFont);
+        const double textWidth = tempoMetrics.horizontalAdvance(text);
+        if (textWidth > available) {
+            painter->restore();
+            continue;
+        }
+
+        //! NOTE A quiet tinted pill keeps the tempo readable above the wave and
+        //! clearly separate from the measure number next to it.
+        QColor fill = tempoColor;
+        fill.setAlpha(28);
+        const QRectF pill(labelLeft - 3.0, ruler * 0.18, textWidth + 6.0, ruler * 0.64);
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(fill);
+        painter->drawRoundedRect(pill, pill.height() * 0.3, pill.height() * 0.3);
+
+        painter->setPen(tempoColor);
+        painter->drawText(QRectF(labelLeft, 0.0, textWidth + 2.0, ruler),
+                          Qt::AlignLeft | Qt::AlignVCenter, text);
+        painter->restore();
     }
 }
 
@@ -1123,16 +1488,85 @@ void AudioClipTrackView::syncPlaybackCursorItem()
     }
 
     m_cursorItem->setCursorColor(m_playbackCursorColor);
-    m_cursorItem->setHeight(height());
+    if (m_cursorItem->height() != height()) {
+        m_cursorItem->setHeight(height());
+    }
     m_cursorItem->setX(x - CURSOR_ITEM_WIDTH * 0.5);
-    m_cursorItem->update();
 }
 
-void AudioClipTrackView::paintViewOverview(QPainter* painter) const
+namespace {
+constexpr double OVERVIEW_VISUAL_HEIGHT = 4.0;
+//! NOTE The bar must not sit flush with the bottom edge: on gesture-navigation
+//! tablets the bottom strip belongs to the system home/back gesture area, and
+//! touches there never reach the app. Keep a margin so the bar stays reachable.
+constexpr double OVERVIEW_BOTTOM_MARGIN = 12.0;
+constexpr double OVERVIEW_HIT_HEIGHT = 28.0;
+constexpr double OVERVIEW_MIN_THUMB_WIDTH = 18.0;
+}
+
+bool AudioClipTrackView::overviewBarVisible() const
 {
-    //! NOTE Once the track is zoomed in, part of the score is off the side of it,
-    //! and which part is worth knowing without having to zoom back out to see.
-    if (m_zoom <= 1.01) {
+    return m_zoom > 1.01 && contentSpan() > 0.0 && width() > 0.0;
+}
+
+double AudioClipTrackView::overviewThumbWidth() const
+{
+    const double span = contentSpan();
+    if (span <= 0.0 || width() <= 0.0) {
+        return 0.0;
+    }
+
+    const double proportional = double(m_viewToTick - m_viewFromTick) / span * double(width());
+    return std::clamp(proportional, std::min(OVERVIEW_MIN_THUMB_WIDTH, double(width())), double(width()));
+}
+
+double AudioClipTrackView::overviewThumbLeft() const
+{
+    const double span = contentSpan();
+    if (span <= 0.0 || width() <= 0.0) {
+        return 0.0;
+    }
+
+    const double thumbWidth = overviewThumbWidth();
+    const double left = double(m_viewFromTick - m_contentFromTick) / span * double(width());
+    return std::clamp(left, 0.0, std::max(0.0, double(width()) - thumbWidth));
+}
+
+void AudioClipTrackView::beginOverviewDrag(double pressX)
+{
+    if (!overviewBarVisible()) {
+        m_dragMode = DragMode::None;
+        return;
+    }
+
+    //! NOTE Taking hold of the overview bar is an explicit move away from the
+    //! view the playhead is in: stop carrying the view along with playback, just
+    //! as dragging the waveform itself does. "Return to playhead" turns
+    //! following back on.
+    m_followPlayback = false;
+
+    const double thumbLeft = overviewThumbLeft();
+    const double thumbWidth = overviewThumbWidth();
+    if (pressX < thumbLeft || pressX > thumbLeft + thumbWidth) {
+        //! NOTE Tapping somewhere else along the bar jumps the view to that
+        //! part of the clip, and the same finger can then keep dragging it.
+        const double span = contentSpan();
+        const double ratio = std::clamp(pressX / width(), 0.0, 1.0);
+        const int viewSpan = m_viewToTick - m_viewFromTick;
+        const double centerTick = double(m_contentFromTick) + ratio * span;
+        const int from = int(std::lround(centerTick - viewSpan * 0.5));
+        setViewRange(from, from + viewSpan);
+        update();
+    }
+
+    m_dragMode = DragMode::Overview;
+    m_dragStartX = pressX;
+    m_dragStartViewFromTick = m_viewFromTick;
+}
+
+void AudioClipTrackView::updateOverviewDrag(double x)
+{
+    if (m_dragMode != DragMode::Overview || width() <= 0.0) {
         return;
     }
 
@@ -1141,18 +1575,33 @@ void AudioClipTrackView::paintViewOverview(QPainter* painter) const
         return;
     }
 
-    const double height_ = 3.0;
-    const double top = height() - height_;
-    const double from = double(m_viewFromTick - m_contentFromTick) / span * double(width());
-    const double to = double(m_viewToTick - m_contentFromTick) / span * double(width());
+    const int viewSpan = m_viewToTick - m_viewFromTick;
+    const double deltaTicks = (x - m_dragStartX) / double(width()) * span;
+    const int from = int(std::lround(double(m_dragStartViewFromTick) + deltaTicks));
+    setViewRange(from, from + viewSpan);
+    update();
+}
+
+void AudioClipTrackView::paintViewOverview(QPainter* painter) const
+{
+    //! NOTE Once the track is zoomed in, part of the score is off the side of it,
+    //! and which part is worth knowing without having to zoom back out to see.
+    if (!overviewBarVisible()) {
+        return;
+    }
+
+    const double height_ = OVERVIEW_VISUAL_HEIGHT;
+    const double top = height() - OVERVIEW_BOTTOM_MARGIN - height_;
+    const double thumbLeft = overviewThumbLeft();
+    const double thumbWidth = overviewThumbWidth();
 
     painter->setPen(Qt::NoPen);
 
     painter->setBrush(m_beatLineColor);
-    painter->drawRect(QRectF(0.0, top, width(), height_));
+    painter->drawRoundedRect(QRectF(0.0, top, width(), height_), height_ * 0.5, height_ * 0.5);
 
     painter->setBrush(m_barLineColor);
-    painter->drawRect(QRectF(from, top, std::max(to - from, 3.0), height_));
+    painter->drawRoundedRect(QRectF(thumbLeft, top, thumbWidth, height_), height_ * 0.5, height_ * 0.5);
 }
 
 void AudioClipTrackView::mousePressEvent(QMouseEvent* event)
@@ -1169,6 +1618,31 @@ void AudioClipTrackView::mousePressEvent(QMouseEvent* event)
     //! which is how the track is moved along once it has been zoomed into; the
     //! pan only starts once the pointer has actually moved, so that a held
     //! finger is not mistaken for a drag.
+    if (overviewBarVisible() && event->position().y() >= height() - OVERVIEW_BOTTOM_MARGIN - OVERVIEW_HIT_HEIGHT) {
+        m_pointerPressed = true;
+        m_plusPressed = false;
+        m_plusCell = -1;
+        m_dragMode = DragMode::None;
+        beginOverviewDrag(event->position().x());
+        if (m_dragMode == DragMode::Overview) {
+            setKeepMouseGrab(true);
+            event->accept();
+            return;
+        }
+    }
+
+    const int plus = plusButtonAt(event->position());
+    if (plus >= 0) {
+        m_pointerPressed = true;
+        m_plusPressed = true;
+        m_plusCell = plus;
+        m_pressX = event->position().x();
+        m_pressY = event->position().y();
+        m_dragMode = DragMode::None;
+        event->accept();
+        return;
+    }
+
     m_pointerPressed = true;
     m_pressX = event->position().x();
     m_pressY = event->position().y();
@@ -1194,6 +1668,17 @@ void AudioClipTrackView::mouseMoveEvent(QMouseEvent* event)
 {
     if (!m_pointerPressed) {
         QQuickPaintedItem::mouseMoveEvent(event);
+        return;
+    }
+
+    if (m_plusPressed) {
+        event->accept();
+        return;
+    }
+
+    if (m_dragMode == DragMode::Overview) {
+        updateOverviewDrag(event->position().x());
+        event->accept();
         return;
     }
 
@@ -1239,8 +1724,29 @@ void AudioClipTrackView::mouseMoveEvent(QMouseEvent* event)
 void AudioClipTrackView::mouseReleaseEvent(QMouseEvent* event)
 {
     m_longPressTimer.stop();
+    if (m_plusPressed) {
+        m_plusPressed = false;
+        m_pointerPressed = false;
+        const int cell = m_plusCell;
+        m_plusCell = -1;
+        if (cell >= 0 && plusButtonAt(event->position()) == cell) {
+            activatePlus(cell);
+        }
+        event->accept();
+        return;
+    }
+
     const bool wasPressed = m_pointerPressed;
     m_pointerPressed = false;
+
+    if (m_dragMode == DragMode::Overview) {
+        m_dragMode = DragMode::None;
+        m_dragDeltaTicks = 0;
+        setKeepMouseGrab(false);
+        setCursor(Qt::ArrowCursor);
+        event->accept();
+        return;
+    }
 
     if (!wasPressed || m_dragMode == DragMode::None) {
         m_dragMode = DragMode::None;
@@ -1289,6 +1795,8 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
     if (event->type() == QEvent::TouchCancel) {
         const bool hadClipDrag = m_dragMode == DragMode::MoveClip || m_dragDeltaTicks != 0;
         m_longPressTimer.stop();
+        m_plusPressed = false;
+        m_plusCell = -1;
         m_pointerPressed = false;
         m_touchDown = false;
         m_touchPinch = false;
@@ -1391,12 +1899,26 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
             return;
         }
 
+        if (m_plusPressed) {
+            m_plusPressed = false;
+            m_touchDown = false;
+            m_pointerPressed = false;
+            m_longPressTimer.stop();
+            const int cell = m_plusCell;
+            m_plusCell = -1;
+            if (cell >= 0 && hasReleased && plusButtonAt(releasedPos) == cell) {
+                activatePlus(cell);
+            }
+            event->accept();
+            return;
+        }
+
         m_touchDown = false;
         m_pointerPressed = false;
         m_longPressTimer.stop();
 
         const bool movedClip = m_dragMode == DragMode::MoveClip;
-        const bool wasPan = m_dragMode == DragMode::PanView;
+        const bool wasPan = m_dragMode == DragMode::PanView || m_dragMode == DragMode::Overview;
         const int movedBy = m_dragDeltaTicks;
         const double releaseX = hasReleased ? releasedPos.x() : m_pressX;
         const int tick = m_wave.startTick + movedBy;
@@ -1441,13 +1963,39 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
         m_dragStartViewFromTick = m_viewFromTick;
         m_dragDeltaTicks = 0;
         m_dragMode = DragMode::None;
-        m_longPressTimer.start();
+        m_plusPressed = false;
+        m_plusCell = -1;
+        if (overviewBarVisible() && pos.y() >= height() - OVERVIEW_BOTTOM_MARGIN - OVERVIEW_HIT_HEIGHT) {
+            beginOverviewDrag(pos.x());
+            if (m_dragMode == DragMode::Overview) {
+                event->accept();
+                return;
+            }
+        }
+        const int plus = plusButtonAt(pos);
+        if (plus >= 0) {
+            m_plusPressed = true;
+            m_plusCell = plus;
+        } else {
+            m_longPressTimer.start();
+        }
 
         event->accept();
         return;
     }
 
     if (!m_touchDown) {
+        event->accept();
+        return;
+    }
+
+    if (m_plusPressed) {
+        event->accept();
+        return;
+    }
+
+    if (m_dragMode == DragMode::Overview) {
+        updateOverviewDrag(pos.x());
         event->accept();
         return;
     }
@@ -1487,6 +2035,13 @@ void AudioClipTrackView::touchEvent(QTouchEvent* event)
 
 void AudioClipTrackView::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    //! NOTE Pressing a "+" twice is two additions (the second press is a
+    //! separate click on the refreshed button), not a request to fit the view.
+    if (plusButtonAt(event->position()) >= 0) {
+        event->accept();
+        return;
+    }
+
     //! NOTE The whole score in one gesture, which is what is wanted after having
     //! been zoomed in to line a hit up.
     zoomToFit();
@@ -1497,10 +2052,12 @@ void AudioClipTrackView::mouseDoubleClickEvent(QMouseEvent* event)
 void AudioClipTrackView::hoverMoveEvent(QHoverEvent* event)
 {
     if (m_dragMode == DragMode::None) {
-        //! NOTE The pointer says what can be grabbed: the clip, when Alt is held,
-        //! and otherwise the view, which can only be slid along the score once
-        //! there is more of the score than there is track to show it in.
-        if (m_wave.isValid() && event->modifiers().testFlag(Qt::AltModifier)) {
+        //! NOTE The pointer says what can be grabbed: the "+" adds measures, the
+        //! clip is grabbed with Alt held, and otherwise the view can be slid
+        //! along the score once there is more of it than the track can show.
+        if (plusButtonAt(event->position()) >= 0) {
+            setCursor(Qt::PointingHandCursor);
+        } else if (m_wave.isValid() && event->modifiers().testFlag(Qt::AltModifier)) {
             setCursor(Qt::SizeHorCursor);
         } else {
             setCursor(m_zoom > 1.01 ? Qt::OpenHandCursor : Qt::ArrowCursor);

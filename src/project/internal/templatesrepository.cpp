@@ -75,7 +75,11 @@ Templates TemplatesRepository::readTemplates(const muse::io::path_t& dirPath) co
 
     for (const QVariant& obj : categoryObjList) {
         QVariantMap map = obj.toMap();
-        QString categoryTitle = muse::qtrc("project", map["title"].toString().toUtf8().data());
+        const QString rawCategoryTitle = map["title"].toString();
+        // Categories are declared with QT_TRANSLATE_NOOP("project/templatecategory", ...)
+        // so the lookup must use that exact context; otherwise the built-in
+        // template browser stays in English on non-English installs.
+        QString categoryTitle = muse::qtrc("project/templatecategory", rawCategoryTitle.toUtf8().data());
         QStringList files = map["files"].toStringList();
 
         io::paths_t paths;
@@ -110,6 +114,12 @@ Templates TemplatesRepository::readTemplates(const io::paths_t& files, const QSt
         templ.categoryTitle = category;
         templ.meta = std::move(meta.val);
         templ.isCustom = isCustom;
+
+        if (!isCustom && !templ.meta.title.isEmpty()) {
+            // Built-in template names are translated through the same catalog
+            // entries as the category titles ("project/template").
+            templ.meta.title = muse::qtrc("project/template", templ.meta.title.toUtf8().data());
+        }
 
         templates << templ;
     }

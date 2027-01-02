@@ -28,6 +28,10 @@ void DummyMidiInPort::init()
 {
 }
 
+void DummyMidiInPort::deinit()
+{
+}
+
 std::vector<MidiDevice> DummyMidiInPort::availableDevices() const
 {
     MidiDevice d;
@@ -60,4 +64,14 @@ MidiDeviceID DummyMidiInPort::deviceID() const
 async::Channel<tick_t, Event> DummyMidiInPort::eventReceived() const
 {
     return m_eventReceived;
+}
+
+async::Notification DummyMidiInPort::availableDevicesChanged() const
+{
+    return {};
+}
+
+async::Notification DummyMidiInPort::deviceChanged() const
+{
+    return {};
 }

@@ -148,6 +148,7 @@ public:
 
     MOCK_METHOD(void, addBoxes, (BoxType, int, AddBoxesTarget), (override));
     MOCK_METHOD(void, addBoxes, (BoxType, int, int, bool), (override));
+    MOCK_METHOD(void, appendMeasures, (int), (override));
 
     MOCK_METHOD(void, copySelection, (), (override));
     MOCK_METHOD(void, repeatSelection, (), (override));

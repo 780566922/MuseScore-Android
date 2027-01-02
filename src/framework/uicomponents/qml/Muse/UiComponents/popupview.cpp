@@ -99,6 +99,13 @@ void PopupView::initCloseController()
     m_closeController->setWindow(window());
     m_closeController->setIsCloseOnPressOutsideParent(m_closePolicies & ClosePolicy::CloseOnPressOutsideParent);
     m_closeController->setCanClose(!m_closePolicies.testFlag(ClosePolicy::NoAutoClose));
+    m_closeController->onPressOutsideParent = [this](const QPointF& globalPos) {
+        m_suppressNextCloseOnPressOutside = false;
+        emit pressOutsideParent(globalPos);
+        const bool suppress = m_suppressNextCloseOnPressOutside;
+        m_suppressNextCloseOnPressOutside = false;
+        return suppress;
+    };
 
     m_closeController->closeNotification().onNotify(this, [this]() {
         close(true);
@@ -323,6 +330,11 @@ void PopupView::close(bool force)
         m_closeController->setCanClose(true);
     }
     WindowView::close(force);
+}
+
+void PopupView::suppressNextCloseOnPressOutside()
+{
+    m_suppressNextCloseOnPressOutside = true;
 }
 
 void PopupView::repositionWindowIfNeed()

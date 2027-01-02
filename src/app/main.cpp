@@ -31,6 +31,7 @@
 #include "internal/commandlineparser.h"
 #include "global/iapplication.h"
 #include "ui/view/androiddialogframe.h"
+#include "ui/view/androidsoftkeyboard.h"
 
 #include "muse_framework_config.h"
 #include "app_config.h"
@@ -181,6 +182,7 @@ int main(int argc, char** argv)
 
 #ifdef Q_OS_ANDROID
     muse::ui::installAndroidDialogFrames();
+    muse::ui::installAndroidSoftKeyboardSupport();
 #endif
 
     AppFactory f;

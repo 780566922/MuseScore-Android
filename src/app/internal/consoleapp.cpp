@@ -294,23 +294,23 @@ muse::modularity::ContextPtr ConsoleApp::setupNewContext()
 #ifdef MUSE_MULTICONTEXT_WIP
     std::vector<muse::modularity::IContextSetup*>& csetups = contextSetups(ctx);
 
-    for (modularity::IContextSetup* s : contexts) {
+    for (modularity::IContextSetup* s : csetups) {
         s->registerExports();
     }
 
-    for (modularity::IContextSetup* s : contexts) {
+    for (modularity::IContextSetup* s : csetups) {
         s->resolveImports();
     }
 
-    for (modularity::IContextSetup* s : contexts) {
+    for (modularity::IContextSetup* s : csetups) {
         s->onPreInit(runMode);
     }
 
-    for (modularity::IContextSetup* s : contexts) {
+    for (modularity::IContextSetup* s : csetups) {
         s->onInit(runMode);
     }
 
-    for (modularity::IContextSetup* s : contexts) {
+    for (modularity::IContextSetup* s : csetups) {
         s->onAllInited(runMode);
     }
 
@@ -450,8 +450,9 @@ int ConsoleApp::processConverter(const CmdOptions::ConverterTask& task)
         std::string transposeOptionsJson = task.params[CmdOptions::ParamKey::ScoreTransposeOptions].toString().toStdString();
         std::optional<ConvertTarget> target = parseTarget(task.params);
         io::path_t tracksDiffPath = task.params[CmdOptions::ParamKey::TracksDiffPath].toString();
+        io::path_t audioClipPath = task.params[CmdOptions::ParamKey::AudioClipPath].toString();
         ret = converter()->fileConvert(task.inputFile, task.outputFile, openParams, soundProfile, tracksDiffPath,
-                                       extensionUri, transposeOptionsJson, target);
+                                       extensionUri, transposeOptionsJson, target, audioClipPath);
     } break;
     case ConvertType::ConvertScoreParts:
         ret = converter()->convertScoreParts(task.inputFile, task.outputFile, openParams);

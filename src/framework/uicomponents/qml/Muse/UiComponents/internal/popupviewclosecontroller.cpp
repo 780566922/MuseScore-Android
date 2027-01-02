@@ -24,6 +24,7 @@
 
 #include <QApplication>
 #include <QQuickWindow>
+#include <QTimer>
 
 using namespace muse::uicomponents;
 
@@ -139,7 +140,20 @@ void PopupViewCloseController::doFocusOut(const QPointF& mousePos)
 {
     if (m_isCloseOnPressOutsideParent) {
         if (!isMouseWithinBoundaries(mousePos)) {
+            if (onPressOutsideParent && onPressOutsideParent(mousePos)) {
+                return;
+            }
+#ifdef Q_OS_ANDROID
+            // Closing the popup window hides its Android surface, which flushes
+            // the platform touch cancellation while the current pointer event
+            // is still being delivered. Defer the close until the event loop
+            // returns so the Qt Quick delivery agent can finish the press.
+            QTimer::singleShot(0, this, [this]() {
+                notifyAboutClose();
+            });
+#else
             notifyAboutClose();
+#endif
         }
     }
 }

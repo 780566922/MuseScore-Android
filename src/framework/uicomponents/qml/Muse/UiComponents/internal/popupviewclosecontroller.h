@@ -23,6 +23,7 @@
 
 #include <QObject>
 #include <QQuickItem>
+#include <functional>
 
 #include "async/notification.h"
 #include "async/asyncable.h"
@@ -58,6 +59,10 @@ public:
     void setCanClose(bool arg);
 
     async::Notification closeNotification() const;
+
+    // Called when a press outside the popup and its parent item happens.
+    // Returning true means the listener handled the press; the popup stays open.
+    std::function<bool(const QPointF& globalPos)> onPressOutsideParent;
 
 private slots:
     void onApplicationStateChanged(Qt::ApplicationState state);

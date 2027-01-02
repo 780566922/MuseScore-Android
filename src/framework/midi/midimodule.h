@@ -28,7 +28,7 @@
 
 namespace muse::midi {
 class MidiConfiguration;
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 class AlsaMidiOutPort;
 class AlsaMidiInPort;
 #elif defined(Q_OS_FREEBSD)
@@ -56,7 +56,7 @@ public:
 private:
     std::shared_ptr<MidiConfiguration> m_configuration;
 
-    #if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+    #if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_FREEBSD)
     std::shared_ptr<AlsaMidiOutPort> m_midiOutPort;
     std::shared_ptr<AlsaMidiInPort> m_midiInPort;
 

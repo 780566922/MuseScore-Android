@@ -423,7 +423,10 @@ Item {
         z: 10
         anchors.left: parent.left
         anchors.bottom: parent.bottom
-        anchors.margins: 5
+        //! NOTE Clear of the waveform overview scrollbar, which floats above
+        //! the bottom edge out of the system gesture strip.
+        anchors.leftMargin: 5
+        anchors.bottomMargin: 22
         height: 24
         width: hintLabel.implicitWidth + 14
         radius: 12

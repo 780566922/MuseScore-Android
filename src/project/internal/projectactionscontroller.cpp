@@ -21,6 +21,9 @@
  */
 #include "projectactionscontroller.h"
 
+#include <algorithm>
+#include <cctype>
+
 #include <QBuffer>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -64,8 +67,12 @@ static constexpr int SAVE_AS_BTN_ID    = RETRY_SAVE_BTN_ID + 1;
 
 void ProjectActionsController::init()
 {
-    dispatcher()->reg(this, "file-new", this, &ProjectActionsController::newProject);
+    dispatcher()->reg(this, "file-new", [this]() {
+        m_pendingAudioForNewScore = io::path_t();
+        newProject();
+    });
     dispatcher()->reg(this, "file-open", this, &ProjectActionsController::openProject);
+    dispatcher()->reg(this, "file-open-audio", this, &ProjectActionsController::openAudioProjectForNewScore);
 
     dispatcher()->reg(this, "file-close", [this]() {
         auto anyInstanceWithoutProject = multiwindowsProvider()->isHasWindowWithoutProject();
@@ -132,6 +139,7 @@ bool ProjectActionsController::canReceiveAction(const ActionCode& code) const
         static const std::unordered_set<ActionCode> DONT_REQUIRE_OPEN_PROJECT {
             "file-new",
             "file-open",
+            "file-open-audio",
             "file-convert-to-score",
             "continue-last-session",
             "clear-recent",
@@ -184,6 +192,79 @@ bool ProjectActionsController::isFileSupported(const muse::io::path_t& path) con
     }
 
     return false;
+}
+
+bool ProjectActionsController::isAudioFileSupported(const muse::io::path_t& path) const
+{
+    std::string suffix = io::suffix(path);
+    std::transform(suffix.begin(), suffix.end(), suffix.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+
+    static const std::unordered_set<std::string> AUDIO_SUFFIXES {
+        "wav", "wave", "ogg", "oga", "flac", "m4a", "mp3", "aac", "opus"
+    };
+
+    return muse::contains(AUDIO_SUFFIXES, suffix);
+}
+
+bool ProjectActionsController::openAudioFileAsNewScore(const muse::io::path_t& path)
+{
+    if (!isAudioFileSupported(path) || !fileSystem()->exists(path)) {
+        return false;
+    }
+
+    if (m_isProjectProcessing || m_isProjectDownloading) {
+        return false;
+    }
+
+    m_isProjectProcessing = true;
+    DEFER {
+        m_isProjectProcessing = false;
+    };
+
+    if (globalContext()->currentProject()) {
+        if (!closeOpenedProject()) {
+            return false;
+        }
+    }
+
+    m_pendingAudioForNewScore = path;
+    openNewScoreDialog();
+    return true;
+}
+
+bool ProjectActionsController::hasPendingAudioForNewScore() const
+{
+    return !m_pendingAudioForNewScore.empty();
+}
+
+muse::io::path_t ProjectActionsController::takePendingAudioForNewScore()
+{
+    muse::io::path_t pending = std::move(m_pendingAudioForNewScore);
+    m_pendingAudioForNewScore = io::path_t();
+    return pending;
+}
+
+void ProjectActionsController::openAudioProjectForNewScore(const ActionData& args)
+{
+    io::path_t path;
+    if (!args.empty()) {
+        path = args.arg<io::path_t>(0);
+    }
+
+    if (path.empty()) {
+        static const std::vector<std::string> FILTERS {
+            "*.wav", "*.wave", "*.ogg", "*.oga", "*.flac", "*.m4a", "*.mp3", "*.aac", "*.opus"
+        };
+        path = interactive()->selectOpeningFileSync(
+            muse::trc("project", "选择音频文件"), io::path_t(), FILTERS);
+        if (path.empty()) {
+            return;
+        }
+    }
+
+    if (!openAudioFileAsNewScore(path)) {
+        LOGW() << "unable to open audio file as new score: " << path;
+    }
 }
 
 void ProjectActionsController::openProject(const ActionData& args)
@@ -722,6 +803,11 @@ void ProjectActionsController::newProject()
 #endif
     }
 
+    openNewScoreDialog();
+}
+
+void ProjectActionsController::openNewScoreDialog()
+{
     auto promise = interactive()->open(NEW_SCORE_URI);
     promise.onResolve(this, [this](const Val&) {
         extensionsProvider()->performPointAsync(EXEC_ONPOST_PROJECT_CREATED);

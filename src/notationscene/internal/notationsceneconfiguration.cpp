@@ -24,6 +24,10 @@
 
 #include "settings.h"
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
+
 using namespace mu::notation;
 using namespace muse;
 using namespace muse::async;
@@ -52,7 +56,17 @@ NotationSceneConfiguration::NotationSceneConfiguration(const muse::modularity::C
 
 void NotationSceneConfiguration::init()
 {
+#ifdef Q_OS_ANDROID
+    // Android has no exposed preference for this, and the single-row view should
+    // scroll smoothly with playback like the desktop build instead of jumping a
+    // whole screen at a time. Low-performance devices keep the cheaper stepped
+    // scrolling so that continuous smooth repaints do not overwhelm them.
+    const bool lowPerformance = QJniObject::callStaticMethod<jboolean>(
+        "org/musescore/studio/android/MuseScoreActivity", "isLowPerformanceMode", "()Z");
+    settings()->setDefaultValue(PLAYBACK_SMOOTH_PANNING, Val(!lowPerformance));
+#else
     settings()->setDefaultValue(PLAYBACK_SMOOTH_PANNING, Val(false));
+#endif
     settings()->setDescription(PLAYBACK_SMOOTH_PANNING, muse::trc("notation", "Smooth panning"));
     settings()->setCanBeManuallyEdited(PLAYBACK_SMOOTH_PANNING, true);
     settings()->valueChanged(PLAYBACK_SMOOTH_PANNING).onReceive(this, [this](const Val&) {

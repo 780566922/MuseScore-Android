@@ -324,7 +324,11 @@ const INotationInteraction::HitElementContext& NotationViewInputController::hitE
 void NotationViewInputController::zoomIn()
 {
     int maxIndex = m_possibleZoomPercentages.size() > 0 ? m_possibleZoomPercentages.size() - 1 : 0;
-    int currentIndex = std::min(currentZoomIndex() + 1, maxIndex);
+    int currentIndex = currentZoomIndex();
+    if (currentIndex <= maxIndex && m_possibleZoomPercentages[currentIndex] <= currentZoomPercentage()) {
+        currentIndex++;
+    }
+    currentIndex = std::min(currentIndex, maxIndex);
 
     int zoom = m_possibleZoomPercentages[currentIndex];
 
@@ -384,6 +388,7 @@ void NotationViewInputController::doZoomToPageWidth()
 
     qreal scale = viewWidth / pageWidth;
     setScaling(scale, PointF(), false);
+    centerViewport(false);
 }
 
 void NotationViewInputController::zoomToWholePage()
@@ -415,6 +420,7 @@ void NotationViewInputController::doZoomToWholePage()
 
     qreal scale = std::min(pageWidthScale, pageHeightScale);
     setScaling(scale, PointF(), false);
+    centerViewport(true);
 }
 
 void NotationViewInputController::zoomToTwoPages()
@@ -455,6 +461,32 @@ void NotationViewInputController::doZoomToTwoPages()
 
     qreal scale = std::min(pageHeightScale, pageWidthScale);
     setScaling(scale, PointF(), false);
+    centerViewport(false);
+}
+
+void NotationViewInputController::centerViewport(bool centerVertically)
+{
+    const RectF content = m_view->notationContentRect();
+    const qreal scaling = m_view->currentScaling();
+    if (!content.isValid() || scaling <= 0) {
+        return;
+    }
+
+    const qreal logicalViewWidth = m_view->width() / scaling;
+    const qreal logicalViewHeight = m_view->height() / scaling;
+    const PointF topLeft = m_view->viewportTopLeft();
+
+    qreal targetX = topLeft.x();
+    if (logicalViewWidth >= content.width()) {
+        targetX = content.center().x() - logicalViewWidth / 2;
+    }
+
+    qreal targetY = topLeft.y();
+    if (centerVertically && logicalViewHeight >= content.height()) {
+        targetY = content.center().y() - logicalViewHeight / 2;
+    }
+
+    m_view->moveCanvas(topLeft.x() - targetX, topLeft.y() - targetY);
 }
 
 int NotationViewInputController::currentZoomIndex() const
@@ -508,6 +540,13 @@ void NotationViewInputController::setViewMode(const ViewMode& viewMode)
     if (notation) {
         notation->viewState()->setViewMode(viewMode);
         notation->painting()->setViewMode(viewMode);
+#ifdef Q_OS_ANDROID
+        // Switching between page and continuous layouts changes the content
+        // geometry, so the old viewport (tuned for the previous layout) can
+        // leave the score stuck in a corner or half outside the screen.
+        startOfScore();
+        centerViewport(false);
+#endif
     }
 }
 
@@ -1478,6 +1517,18 @@ bool NotationViewInputController::shortcutOverrideEvent(QKeyEvent* event)
 void NotationViewInputController::keyPressEvent(QKeyEvent* event)
 {
     auto key = event->key();
+
+#ifdef Q_OS_ANDROID
+    //! NOTE The soft keyboard's Done/Enter key should finish score text editing
+    //! (tempo marks, lyrics, etc.), not insert a line break into the element.
+    if (viewInteraction()->isTextEditingStarted()
+        && (key == Qt::Key_Return || key == Qt::Key_Enter)) {
+        viewInteraction()->endEditText();
+        event->accept();
+        updateShadowNotePopupVisibility(/*forceHide*/ true);
+        return;
+    }
+#endif
 
     if (startTextEditingAllowed() && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
         dispatcher()->dispatch("edit-text");

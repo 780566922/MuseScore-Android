@@ -121,7 +121,7 @@ DockPage {
     property int audioPanelHeightDragStart: root.audioPanelDefaultHeight
 
     Connections {
-        target: Window.window
+        target: root.Window.window
         function onHeightChanged() {
             Qt.callLater(root.clampAudioPanelHeight)
         }
@@ -694,6 +694,20 @@ DockPage {
             //! top margin. Otherwise that 12dp gap reads as extra toolbar height.
             contentTopMargin: 0
 
+            //! NOTE Keep this listener on the dock panel itself: the audio panel
+            //! content is unloaded while the panel is hidden, so a listener inside
+            //! AudioClipPanel misses the panelShown signal on reopen and the
+            //! panel height would fall back to the default.
+            Connections {
+                target: audioPanel
+
+                function onPanelShown() {
+                    //! NOTE Opening the panel through the top toolbar restores
+                    //! the height chosen by the user.
+                    Qt.callLater(root.applyAudioPanelHeight)
+                }
+            }
+
             AudioClipPanel {
                 id: audioPanelContent
 
@@ -717,15 +731,6 @@ DockPage {
                     root.applyAudioPanelHeight()
                 }
 
-                Connections {
-                    target: audioPanel
-
-                    function onPanelShown() {
-                        //! NOTE Opening the panel through the top toolbar restores
-                        //! the height chosen by the user.
-                        root.applyAudioPanelHeight()
-                    }
-                }
             }
         }
     ]

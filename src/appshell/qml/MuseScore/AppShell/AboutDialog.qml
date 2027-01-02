@@ -21,6 +21,7 @@
  */
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 import Muse.Ui
@@ -33,7 +34,7 @@ StyledDialogView {
 
     title: qsTrc("appshell/about", "About MuseScore Studio")
 
-    contentHeight: Qt.platform.os === "android" ? 760 : 520
+    contentHeight: Qt.platform.os === "android" ? 760 : 640
     contentWidth: 540
 
     AboutModel {
@@ -103,19 +104,37 @@ StyledDialogView {
                 }
             }
 
-            FlatButton {
+            RowLayout {
                 Layout.alignment: Qt.AlignHCenter
-                text: "作者主页（" + aboutModel.authorName() + "）"
-                onClicked: {
-                    aboutModel.openAuthorPage()
+                spacing: 8
+
+                FlatButton {
+                    text: "作者主页（" + aboutModel.authorName() + "）"
+                    onClicked: {
+                        aboutModel.openAuthorPage()
+                    }
+                }
+
+                FlatButton {
+                    text: "查看源代码"
+                    onClicked: {
+                        aboutModel.openSourceCode()
+                    }
+                }
+
+                FlatButton {
+                    text: "开源许可"
+                    onClicked: {
+                        aboutModel.openLicense()
+                    }
                 }
             }
 
             StyledTextLabel {
                 Layout.fillWidth: true
-                text: "有问题可以在 B 站私信，或在视频下方留言。\n本软件基于 MuseScore Studio 修改，按 GNU 通用公共许可证第 3 版发布。"
+                text: "有问题可以在 B 站私信，或在视频下方留言。\n本软件基于 MuseScore Studio 开源源码修改，属非官方修改版，与官方无关联；按 GNU GPL v3 发布。\nMuseScore 名称及标识归 MuseScore Limited 所有。"
                 wrapMode: Text.WordWrap
-                maximumLineCount: 3
+                maximumLineCount: 4
                 horizontalAlignment: Text.AlignHCenter
             }
 
@@ -129,9 +148,23 @@ StyledDialogView {
                 Layout.fillWidth: true
                 spacing: 6
 
-                StyledTextLabel {
-                    text: "版本更新"
-                    font: ui.theme.bodyBoldFont
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    StyledTextLabel {
+                        Layout.fillWidth: true
+                        text: "版本更新"
+                        font: ui.theme.bodyBoldFont
+                        horizontalAlignment: Text.AlignLeft
+                    }
+
+                    FlatButton {
+                        text: "版本更新历史"
+                        onClicked: {
+                            aboutModel.openReleaseHistory()
+                        }
+                    }
                 }
 
                 StyledTextLabel {
@@ -142,14 +175,39 @@ StyledDialogView {
                     elide: Text.ElideRight
                 }
 
-                StyledTextLabel {
+                Rectangle {
+                    id: releaseNotesBox
                     Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 90
+                    Layout.preferredHeight: 180
                     visible: aboutModel.hasUpdate && aboutModel.updateState === "available"
                              && aboutModel.updateReleaseNotes.length > 0
-                    text: aboutModel.updateReleaseNotes
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
+                    radius: 6
+                    color: "#0D000000"
+                    border.color: "#22444444"
+                    border.width: 1
+
+                    ScrollView {
+                        id: releaseNotesScroll
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.vertical: StyledScrollBar {
+                            policy: ScrollBar.AsNeeded
+                        }
+
+                        Text {
+                            width: releaseNotesScroll.availableWidth
+                            text: aboutModel.updateReleaseNotes
+                            wrapMode: Text.WordWrap
+                            textFormat: Text.PlainText
+                            color: ui.theme.fontPrimaryColor
+                            font: ui.theme.bodyFont
+                            lineHeight: 1.25
+                        }
+                    }
                 }
 
                 Rectangle {

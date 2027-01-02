@@ -30,8 +30,11 @@ class DummyMidiInPort : public IMidiInPort
 public:
 
     void init();
+    void deinit();
 
     std::vector<MidiDevice> availableDevices() const override;
+    async::Notification availableDevicesChanged() const override;
+    async::Notification deviceChanged() const override;
 
     Ret connect(const MidiDeviceID& deviceID) override;
     void disconnect() override;

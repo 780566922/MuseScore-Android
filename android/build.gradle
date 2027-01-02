@@ -60,6 +60,24 @@ android {
                 keyAlias keyProps["keyAlias"]
                 keyPassword keyProps["keyPassword"]
             }
+            release {
+                storeFile file(keyProps["storeFile"])
+                storePassword keyProps["storePassword"]
+                keyAlias keyProps["keyAlias"]
+                keyPassword keyProps["keyPassword"]
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            def releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning != null) {
+                signingConfig releaseSigning
+            }
+            debuggable false
+            minifyEnabled false
+            shrinkResources false
         }
     }
 

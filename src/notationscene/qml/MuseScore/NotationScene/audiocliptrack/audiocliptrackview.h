@@ -177,7 +177,9 @@ private:
         //! The clip is being slid along the score, which changes the score.
         MoveClip,
         //! The view is being slid along the score, which changes nothing.
-        PanView
+        PanView,
+        //! The overview scrollbar at the bottom is being dragged.
+        Overview
     };
 
     //! NOTE Everything the track draws is written down here, once, when the clip
@@ -192,6 +194,12 @@ private:
     void zoomAt(double x, double factor);
     void scrollByPixels(double deltaPixels);
 
+    bool overviewBarVisible() const;
+    double overviewThumbLeft() const;
+    double overviewThumbWidth() const;
+    void beginOverviewDrag(double pressX);
+    void updateOverviewDrag(double x);
+
     double contentSpan() const;
     double ticksPerPixel() const;
 
@@ -205,9 +213,18 @@ private:
     void envelopeBetween(int firstTick, int lastTick, int deltaTicks,
                          float& peak, float& trough, float& rms) const;
 
-    void paintMarks(QPainter* painter, const std::vector<int>& ticks, const QColor& color,
-                    double lineWidth, double inset, Qt::PenStyle style = Qt::SolidLine) const;
+    void paintMarks(QPainter* painter, const std::vector<int>& ticks, size_t firstIndex, size_t lastIndex,
+                    const QColor& color, double lineWidth, double inset,
+                    Qt::PenStyle style = Qt::SolidLine) const;
     void paintBarNumbers(QPainter* painter) const;
+    //! Read-only tempo marks: a measure shows its BPM only where it differs from
+    //! the measure played before it (including the very first measure).
+    void paintTempoMarks(QPainter* painter) const;
+    //! Where the "+" that adds the measures still missing before the audio end sits.
+    bool plusButtonCenter(int cellIndex, QPointF& center) const;
+    int plusButtonAt(const QPointF& pos) const;
+    void activatePlus(int cellIndex);
+    void appendMeasuresToAudioEnd();
     void paintGridContent(QPainter* painter);
     void paintStaticContent(QPainter* painter);
     void ensureGridCache();
@@ -256,6 +273,16 @@ private:
     std::vector<int> m_barTicks;
     std::vector<int> m_barNumbers;
     std::vector<int> m_beatTicks;
+    //! How many of the grid's measures are real score measures. The rest are
+    //! the dimmed grid drawn on past the score to reach the end of the audio.
+    size_t m_realMeasureCount = 0;
+    size_t m_realBeatCount = 0;
+    //! The tempo (BPM) effective at each real (played) measure, in the same
+    //! played timeline order as m_barTicks/m_barNumbers, and the cells where it
+    //! changes from the previous played measure.
+    std::vector<double> m_barBpms;
+    std::vector<int> m_bpmChangeCells;
+    std::vector<double> m_bpmChangeValues;
 
     QColor m_backgroundColor = QColor(245, 245, 246);
     QColor m_clipColor = QColor(112, 175, 234);
@@ -275,6 +302,10 @@ private:
     double m_pressY = 0.0;
     bool m_pointerPressed = false;
     QTimer m_longPressTimer;
+    QTimer m_notationRebuildTimer;
+    bool m_plusPressed = false;
+    int m_plusCell = -1;
+    qint64 m_lastPlusActivationMs = 0;
     //! NOTE On a touch screen the first finger drives pan/seek/long-press, and
     //! a second finger turns the gesture into a pinch. Tracked here rather than
     //! in QML so that a single finger is never swallowed by a pinch overlay.

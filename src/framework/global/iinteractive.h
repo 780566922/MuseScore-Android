@@ -248,6 +248,14 @@ public:
         return make_ok();
     }
 
+    //! Android: stage a content:// URI received from an external intent or drag
+    //! into app-private storage and return the local path (empty on failure).
+    virtual io::path_t stageAndroidContentUri(const QString& uri) const
+    {
+        (void)uri;
+        return io::path_t();
+    }
+
     // dirs
     virtual io::path_t selectDirectory(const std::string& title, const io::path_t& dir) = 0;
     virtual io::paths_t selectMultipleDirectories(const std::string& title, const io::path_t& dir,

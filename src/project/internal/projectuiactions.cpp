@@ -45,6 +45,13 @@ const UiActionList ProjectUiActions::m_actions = {
              TranslatableString("action", "New"),
              IconCode::Code::NEW_FILE
              ),
+    UiAction("file-open-audio",
+             mu::context::UiCtxAny,
+             mu::context::CTX_ANY,
+             TranslatableString("action", "从音频新建乐谱…"),
+             TranslatableString("action", "从音频新建乐谱"),
+             IconCode::Code::NEW_FILE
+             ),
     UiAction("file-close",
              mu::context::UiCtxAny,
              mu::context::CTX_ANY,

@@ -21,12 +21,18 @@
  */
 #include "abstractnotationpaintview.h"
 
+#include <algorithm>
+#include <cmath>
 #include <QCursor>
 #include <QFileInfo>
 #include <QLineF>
 #include <QUrl>
 #include <QPainter>
 #include <QMimeData>
+#include <QInputDevice>
+#include <QMouseEvent>
+#include <QQuickWindow>
+#include <QTouchEvent>
 
 #include "async/async.h"
 
@@ -76,6 +82,12 @@ AbstractNotationPaintView::AbstractNotationPaintView(QQuickItem* parent)
     setFlag(ItemAcceptsDrops, true);
     setAcceptedMouseButtons(Qt::AllButtons);
 
+    //! NOTE On Android Qt's input connection checks for the "inputMethodHints"
+    //! property before forwarding any IME input to the focused object. Score text
+    //! editing focuses this paint view directly, so without this dynamic property
+    //! soft keyboards would show up but their commits/preedit would be dropped.
+    setProperty("inputMethodHints", QVariant::fromValue(Qt::ImhNone));
+
     connect(this, &QQuickPaintedItem::widthChanged, this, &AbstractNotationPaintView::onViewSizeChanged);
     connect(this, &QQuickPaintedItem::heightChanged, this, &AbstractNotationPaintView::onViewSizeChanged);
 
@@ -103,6 +115,65 @@ AbstractNotationPaintView::AbstractNotationPaintView(QQuickItem* parent)
         m_contextMenuLongPressTriggered = true;
         showContextMenu(m_inputController->selectionType(), m_contextMenuPressPos);
     });
+
+    m_deferredTouchPressTimer.setSingleShot(true);
+    m_deferredTouchPressTimer.setInterval(80);
+    connect(&m_deferredTouchPressTimer, &QTimer::timeout, this, &AbstractNotationPaintView::flushDeferredTouchPress);
+
+    //! NOTE A two-finger pinch/pan starts as a single finger press, which can
+    //! synthesize a mouse press and arm the context-menu long-press timer.
+    //! Once the second finger lands, the gesture is multi-touch, not a long
+    //! press, so stop the timer and make sure lifting the fingers does not
+    //! open the score context menu afterwards.
+    connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow* window) {
+        if (m_touchWatchWindow == window) {
+            return;
+        }
+        if (m_touchWatchWindow) {
+            m_touchWatchWindow->removeEventFilter(this);
+        }
+        m_touchWatchWindow = window;
+        if (m_touchWatchWindow) {
+            m_touchWatchWindow->installEventFilter(this);
+        }
+    });
+}
+
+bool AbstractNotationPaintView::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_touchWatchWindow) {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::TouchBegin) {
+            m_multiTouchSequence = false;
+        } else if (type == QEvent::TouchUpdate) {
+            const QTouchEvent* touchEvent = static_cast<QTouchEvent*>(event);
+            if (touchEvent->pointCount() >= 2) {
+                m_multiTouchSequence = true;
+                m_contextMenuLongPressTimer.stop();
+                if (!m_isContextMenuOpen) {
+                    m_contextMenuLongPressTriggered = false;
+                }
+                if (m_touchPressPending) {
+                    m_deferredTouchPressTimer.stop();
+                    m_touchPressPending = false;
+                    m_touchGestureCancelled = true;
+                }
+            }
+        } else if (type == QEvent::TouchEnd || type == QEvent::TouchCancel) {
+            if (m_multiTouchSequence) {
+                m_contextMenuLongPressTimer.stop();
+                m_contextMenuLongPressTriggered = false;
+                if (m_touchPressPending) {
+                    m_deferredTouchPressTimer.stop();
+                    m_touchPressPending = false;
+                    m_touchGestureCancelled = true;
+                }
+                m_multiTouchSequence = false;
+            }
+        }
+    }
+
+    return QQuickItem::eventFilter(watched, event);
 }
 
 AbstractNotationPaintView::~AbstractNotationPaintView()
@@ -1131,6 +1202,7 @@ bool AbstractNotationPaintView::moveCanvas(qreal dx, qreal dy)
     if (moved) {
         onMatrixChanged(oldMatrix, m_matrix, false);
 
+        stopPlaybackPanAnimation();
         m_autoScrollEnabled = false;
         m_enableAutoScrollTimer.start(2000);
 
@@ -1252,6 +1324,17 @@ void AbstractNotationPaintView::pinchToZoom(qreal scaleFactor, const QPointF& po
     }
 }
 
+void AbstractNotationPaintView::panByScreenDelta(qreal dx, qreal dy)
+{
+    if (!isInited() || (qFuzzyIsNull(dx) && qFuzzyIsNull(dy))) {
+        return;
+    }
+
+    const PointF origin = toLogical(QPointF(0.0, 0.0));
+    const PointF moved = toLogical(QPointF(dx, dy));
+    moveCanvas(moved.x() - origin.x(), moved.y() - origin.y());
+}
+
 void AbstractNotationPaintView::wheelEvent(QWheelEvent* event)
 {
     TRACEFUNC;
@@ -1278,9 +1361,8 @@ void AbstractNotationPaintView::onElementPopupIsOpenChanged(const PopupModelType
     m_currentElementPopupType = popupType;
 }
 
-void AbstractNotationPaintView::mousePressEvent(QMouseEvent* event)
+void AbstractNotationPaintView::processMousePress(QMouseEvent* event)
 {
-    TRACEFUNC;
     forceFocusIn();
 
     m_contextMenuLongPressTimer.stop();
@@ -1298,9 +1380,70 @@ void AbstractNotationPaintView::mousePressEvent(QMouseEvent* event)
 #endif
 }
 
+void AbstractNotationPaintView::flushDeferredTouchPress()
+{
+    if (!m_touchPressPending) {
+        return;
+    }
+    m_touchPressPending = false;
+
+    QMouseEvent press(QEvent::MouseButtonPress,
+                      m_deferredTouchPressPos,
+                      m_deferredTouchPressScenePos,
+                      m_deferredTouchPressGlobalPos,
+                      m_deferredTouchPressButton,
+                      m_deferredTouchPressButtons,
+                      m_deferredTouchPressModifiers,
+                      m_deferredTouchPressSource,
+                      m_deferredTouchPressDevice);
+    processMousePress(&press);
+}
+
+void AbstractNotationPaintView::mousePressEvent(QMouseEvent* event)
+{
+    TRACEFUNC;
+
+    m_touchGestureCancelled = false;
+    m_deferredTouchPressTimer.stop();
+    m_touchPressPending = false;
+
+    //! NOTE In note input mode a single finger enters a note on press. When
+    //! the user starts a two-finger pan, the first finger's touch is
+    //! synthesized as a mouse press before the second finger arrives, which
+    //! would enter an unwanted note. Hold that press briefly; a multi-touch
+    //! update cancels it, while a real single-finger tap is flushed by the
+    //! timer or by the release event.
+    const bool isTouchDerivedPress = event->device()
+                                     && event->device()->type() == QInputDevice::DeviceType::TouchScreen;
+    if (isTouchDerivedPress && isNoteEnterMode()) {
+        m_deferredTouchPressPos = event->position();
+        m_deferredTouchPressScenePos = event->scenePosition();
+        m_deferredTouchPressGlobalPos = event->globalPosition();
+        m_deferredTouchPressButton = event->button();
+        m_deferredTouchPressButtons = event->buttons();
+        m_deferredTouchPressModifiers = event->modifiers();
+        m_deferredTouchPressSource = event->source();
+        m_deferredTouchPressDevice = event->pointingDevice();
+        m_touchPressPending = true;
+        m_deferredTouchPressTimer.start();
+        event->accept();
+        return;
+    }
+
+    processMousePress(event);
+}
+
 void AbstractNotationPaintView::mouseMoveEvent(QMouseEvent* event)
 {
     TRACEFUNC;
+    if (m_touchGestureCancelled) {
+        event->accept();
+        return;
+    }
+    if (m_touchPressPending) {
+        event->accept();
+        return;
+    }
     if (m_contextMenuLongPressTriggered) {
         return;
     }
@@ -1328,6 +1471,21 @@ void AbstractNotationPaintView::mouseDoubleClickEvent(QMouseEvent* event)
 
 void AbstractNotationPaintView::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_touchGestureCancelled) {
+        m_touchGestureCancelled = false;
+        m_deferredTouchPressTimer.stop();
+        m_touchPressPending = false;
+        event->accept();
+        return;
+    }
+
+    if (m_touchPressPending) {
+        m_deferredTouchPressTimer.stop();
+        // A quick tap can be released before the deferred-press timer fires;
+        // deliver the press first so the release is paired with it.
+        flushDeferredTouchPress();
+    }
+
     m_contextMenuLongPressTimer.stop();
 
     if (m_contextMenuLongPressTriggered) {
@@ -1580,6 +1738,7 @@ void AbstractNotationPaintView::onPlayingChanged()
         m_playbackCursorItem->setVisible(isPlaying);
     }
 
+    stopPlaybackPanAnimation();
     m_autoScrollEnabled = true;
     m_enableAutoScrollTimer.stop();
 
@@ -1613,17 +1772,196 @@ void AbstractNotationPaintView::movePlaybackCursor(muse::midi::tick_t tick)
     }
 
     if (m_isAutomaticallyPanEnabled) {
-        if ((notation()->viewMode() == engraving::LayoutMode::LINE) && m_isSmoothPanningEnabled
+        if (m_isSmoothPanningEnabled && (notation()->viewMode() == engraving::LayoutMode::LINE)
             && adjustCanvasPositionSmoothPan(newCursorRect)) {
             return;
         }
 
         if (m_autoScrollEnabled) {
+            if (m_playbackPanActive) {
+                return;
+            }
+
+            if (m_isSmoothPanningEnabled && (notation()->viewMode() == engraving::LayoutMode::SYSTEM)
+                && tryStartVerticalPlaybackPageScroll(newCursorRect)) {
+                return;
+            }
+
             bool adjustVertically = needAdjustCanvasVerticallyWhilePlayback(newCursorRect);
             if (adjustCanvasPosition(newCursorRect, adjustVertically)) {
                 return;
             }
         }
+    }
+}
+
+bool AbstractNotationPaintView::tryStartVerticalPlaybackPageScroll(const RectF& cursorRect)
+{
+    if (!notation() || notation()->viewMode() != engraving::LayoutMode::SYSTEM) {
+        return false;
+    }
+
+    INotationElementsPtr elements = notationElements();
+    if (!elements) {
+        return false;
+    }
+
+    const RectF viewRect = viewport();
+    if (viewRect.height() <= 0.0) {
+        return false;
+    }
+
+    struct SystemRow {
+        RectF rect;
+    };
+    std::vector<SystemRow> rows;
+
+    for (const Page* page : elements->pages()) {
+        if (!page) {
+            continue;
+        }
+        for (const System* system : page->systems()) {
+            if (!system || system->staves().empty()) {
+                continue;
+            }
+            const PointF origin = page->pos() + system->ldata()->pos();
+            const double top = origin.y() - system->minTop();
+            const double height = system->height() + system->minTop() + system->minBottom();
+            if (height <= 0.0) {
+                continue;
+            }
+            RectF rect(PointF(origin.x(), top), SizeF(system->width(), height));
+            rows.push_back({ rect });
+        }
+    }
+
+    if (rows.size() < 2) {
+        return false;
+    }
+
+
+    int cursorRow = -1;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const RectF& r = rows[i].rect;
+        if (cursorRect.bottom() >= r.top() && cursorRect.top() <= r.bottom()
+            && cursorRect.right() >= r.left() && cursorRect.left() <= r.right()) {
+            cursorRow = int(i);
+            break;
+        }
+    }
+
+    if (cursorRow < 0) {
+        return false;
+    }
+
+    std::vector<int> visibleRows;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const RectF& r = rows[i].rect;
+        if (r.bottom() > viewRect.top() + 1.0 && r.top() < viewRect.bottom() - 1.0) {
+            visibleRows.push_back(int(i));
+        }
+    }
+
+    if (visibleRows.empty()) {
+        return false;
+    }
+
+    int positionInView = -1;
+    for (size_t i = 0; i < visibleRows.size(); ++i) {
+        if (visibleRows[i] == cursorRow) {
+            positionInView = int(i);
+            break;
+        }
+    }
+
+    if (positionInView < 0 || positionInView < int(visibleRows.size()) - 2) {
+        return false;
+    }
+
+    double spatium = notationStyle()->styleValue(StyleId::spatium).toDouble();
+    if (spatium <= 0.0) {
+        spatium = 1.0;
+    }
+
+    double topMargin = spatium * 2.0;
+    if (cursorRow > 0) {
+        // Leave a small breathing gap, but never so much that the previous row
+        // peeks into the viewport at the top of the page.
+        const double gap = rows[cursorRow].rect.top() - rows[cursorRow - 1].rect.bottom();
+        topMargin = std::clamp(gap * 0.5, 0.0, topMargin);
+    }
+    const double targetTop = rows[cursorRow].rect.top() - topMargin;
+
+    // Already sitting at the top of the page (for example the last visible row
+    // moved there after the previous page turn): nothing left to scroll.
+    if (targetTop <= viewRect.top() + 1.0) {
+        return false;
+    }
+
+    m_playbackPanFrom = viewRect.topLeft();
+    m_playbackPanTo = PointF(viewRect.x(), targetTop);
+    const double distance = std::abs(m_playbackPanFrom.y() - m_playbackPanTo.y());
+    if (distance < 1.0) {
+        return false;
+    }
+
+    m_playbackPanDurationMs = std::clamp(distance * 900.0 / viewRect.height(), 260.0, 560.0);
+    m_playbackPanClock.restart();
+    m_playbackPanLastTickMs = -1;
+    m_playbackPanActive = true;
+
+    // Drive the page slide from the scene graph's animation phase instead of a
+    // free-running timer: frames land on real compositor vsyncs (no 16 ms timer
+    // beating against a 120 Hz display, which is what looked stuttery).
+    if (QQuickWindow* w = window()) {
+        connect(w, &QQuickWindow::afterAnimating, this, &AbstractNotationPaintView::updatePlaybackPanAnimation,
+                Qt::UniqueConnection);
+        w->update();
+    }
+    return true;
+}
+
+void AbstractNotationPaintView::updatePlaybackPanAnimation()
+{
+    if (!m_playbackPanActive) {
+        stopPlaybackPanAnimation();
+        return;
+    }
+
+    const qint64 elapsed = m_playbackPanClock.elapsed();
+    const double duration = std::max(1.0, m_playbackPanDurationMs);
+
+    // afterAnimating fires on every display refresh (120 Hz here). Throttle to
+    // roughly every other refresh (~60 fps) so a page slide does not repaint the
+    // whole notation view 120 times a second.
+    if (elapsed < duration && m_playbackPanLastTickMs >= 0 && (elapsed - m_playbackPanLastTickMs) < 12) {
+        // Keep the render loop alive for the next vsync even when this frame is
+        // skipped, otherwise the animation would fall back to the score cursor's
+        // slower update cadence between steps.
+        if (QQuickWindow* w = window()) {
+            w->update();
+        }
+        return;
+    }
+    m_playbackPanLastTickMs = elapsed;
+
+    const double linear = std::clamp(double(elapsed) / duration, 0.0, 1.0);
+    // Ease-out cubic: quick response when the page turn starts, soft landing.
+    const double eased = 1.0 - std::pow(1.0 - linear, 3.0);
+
+    const double y = m_playbackPanFrom.y() + (m_playbackPanTo.y() - m_playbackPanFrom.y()) * eased;
+    moveCanvasToPosition(PointF(m_playbackPanFrom.x(), y));
+
+    if (linear >= 1.0) {
+        stopPlaybackPanAnimation();
+    }
+}
+
+void AbstractNotationPaintView::stopPlaybackPanAnimation()
+{
+    m_playbackPanActive = false;
+    if (QQuickWindow* w = window()) {
+        disconnect(w, &QQuickWindow::afterAnimating, this, &AbstractNotationPaintView::updatePlaybackPanAnimation);
     }
 }
 

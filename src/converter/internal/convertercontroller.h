@@ -40,6 +40,7 @@
 namespace mu::converter {
 class ConverterController : public IConverterController, public muse::Contextable
 {
+    muse::GlobalInject<muse::io::IFileSystem> fileSystem;
     muse::GlobalInject<project::IProjectCreator> notationCreator;
     muse::ContextInject<project::INotationWritersRegister> writers = { this };
     muse::ContextInject<project::IProjectRWRegister> projectRW = { this };

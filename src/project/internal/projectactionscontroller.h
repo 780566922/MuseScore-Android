@@ -94,6 +94,10 @@ public:
 
     bool isUrlSupported(const QUrl& url) const override;
     bool isFileSupported(const muse::io::path_t& path) const override;
+    bool isAudioFileSupported(const muse::io::path_t& path) const override;
+    bool openAudioFileAsNewScore(const muse::io::path_t& path) override;
+    bool hasPendingAudioForNewScore() const override;
+    muse::io::path_t takePendingAudioForNewScore() override;
     muse::Ret openProject(const ProjectFile& file) override;
     bool closeOpenedProject(bool goToHome = true) override;
     bool saveProject(const muse::io::path_t& path = muse::io::path_t()) override;
@@ -119,6 +123,8 @@ private:
     notation::INotationSelectionPtr currentNotationSelection() const;
 
     void newProject();
+    void openAudioProjectForNewScore(const muse::actions::ActionData& args);
+    void openNewScoreDialog();
 
     void openProject(const muse::actions::ActionData& args);
     muse::Ret openProject(const muse::io::path_t& path, const QString& displayNameOverride = QString());
@@ -237,6 +243,8 @@ private:
     muse::ProgressPtr m_uploadingAudioProgress = nullptr;
 
     int m_numberOfSavesToCloud = 0;
+
+    muse::io::path_t m_pendingAudioForNewScore;
 
     ProjectBeingDownloaded m_projectBeingDownloaded;
     muse::async::Notification m_projectBeingDownloadedChanged;

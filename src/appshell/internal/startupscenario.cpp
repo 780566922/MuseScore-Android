@@ -143,6 +143,11 @@ void StartupScenario::runAfterSplashScreen()
 
 #ifdef MUSE_MULTICONTEXT_WIP
     interactive()->open(HOME_URI);
+#ifdef Q_OS_ANDROID
+    // Android receives files through intents; the pending-open poller in
+    // ApplicationActionController only dispatches them after startup completes.
+    m_startupCompleted = true;
+#endif
     return;
 #endif
 

@@ -123,6 +123,9 @@ private:
     void doGlobalCancel();
 
     bool m_quiting = false;
+#ifdef Q_OS_ANDROID
+    bool m_androidOpenBusy = false;
+#endif
 
     muse::async::Channel<muse::actions::ActionCodeList> m_actionsReceiveAvailableChanged;
 };

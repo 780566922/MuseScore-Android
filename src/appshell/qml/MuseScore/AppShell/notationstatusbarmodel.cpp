@@ -199,9 +199,18 @@ void NotationStatusBarModel::initAvailableViewModeList()
     ViewMode currentViewMode = m_notation->viewMode();
 
     for (const auto& pair: ALL_VIEW_MODE_MAP) {
+#ifdef Q_OS_ANDROID
+        //! NOTE Debug Android builds are "unstable" and therefore have dev mode
+        //! enabled by default, which leaks the experimental floating view mode
+        //! into the user-facing view selector.
+        if (pair.first == ViewMode::FLOAT) {
+            continue;
+        }
+#else
         if (pair.first == ViewMode::FLOAT && !globalConfiguration()->devModeEnabled()) {
             continue;
         }
+#endif
 
         const UiAction& action = actionsRegister()->action(pair.second);
         MenuItem* viewModeItem = new MenuItem(action, this);

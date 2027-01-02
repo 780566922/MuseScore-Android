@@ -29,9 +29,12 @@
 
 #include "project/iprojectconfiguration.h"
 #include "project/iprojectcreator.h"
+#include "project/iprojectfilescontroller.h"
+#include "playback/iplaybackcontroller.h"
 #include "notation/notationtypes.h"
 #include "context/iglobalcontext.h"
 #include "notation/iinstrumentsrepository.h"
+#include "iinteractive.h"
 
 namespace mu::project {
 class NewScoreModel : public QObject, public muse::Contextable
@@ -44,6 +47,9 @@ class NewScoreModel : public QObject, public muse::Contextable
     muse::GlobalInject<IProjectCreator> notationCreator;
     muse::ContextInject<context::IGlobalContext> globalContext = { this };
     muse::ContextInject<notation::IInstrumentsRepository> instrumentsRepository = { this };
+    muse::ContextInject<IProjectFilesController> projectFilesController = { this };
+    muse::ContextInject<playback::IPlaybackController> playbackController = { this };
+    muse::ContextInject<muse::IInteractive> interactive = { this };
 
 public:
     explicit NewScoreModel(QObject* parent = nullptr);

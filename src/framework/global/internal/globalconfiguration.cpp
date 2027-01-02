@@ -118,6 +118,39 @@ QString GlobalConfiguration::resolveAppDataPath() const
         }
     }
 
+    // Extract the built-in workspace definition. WorkspaceConfiguration reads
+    // Default.mws from appDataPath()/workspaces; without it the first launch
+    // asserts on a missing default workspace.
+    {
+        const QString workspacesDirPath = dir.absoluteFilePath("workspaces");
+        QDir().mkpath(workspacesDirPath);
+        const QString srcPath = ":/android_workspaces/Default.mws";
+        const QString dstPath = workspacesDirPath + "/Default.mws";
+        QFile src(srcPath);
+        if (src.exists() && src.open(QIODevice::ReadOnly)) {
+            const QByteArray data = src.readAll();
+            src.close();
+            bool needsWrite = !QFileInfo::exists(dstPath) || QFileInfo(dstPath).size() != data.size();
+            if (needsWrite) {
+                QSaveFile dst(dstPath);
+                bool ok = dst.open(QIODevice::WriteOnly);
+                if (ok && dst.write(data) == data.size()) {
+                    ok = dst.commit();
+                } else {
+                    ok = false;
+                    dst.cancelWriting();
+                }
+                if (ok) {
+                    LOGI() << "Extracted default workspace to " << dstPath;
+                } else {
+                    LOGE() << "Failed to write default workspace: " << dstPath;
+                }
+            }
+        } else {
+            LOGE() << "Failed to open bundled default workspace resource";
+        }
+    }
+
     // Android has no preinstalled extension directories. Create empty ones and
     // empty legacy configs so the extension/session loaders start cleanly.
     QDir(dir.absoluteFilePath("plugins")).mkpath(".");

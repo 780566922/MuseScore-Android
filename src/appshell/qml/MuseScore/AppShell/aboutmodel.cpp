@@ -26,6 +26,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
+#include <QFile>
 #include <QTimer>
 #include <QUrl>
 
@@ -40,6 +41,7 @@ AboutModel::AboutModel(QObject* parent)
     connect(updater, &AndroidUpdater::stateChanged, this, &AboutModel::updateChanged);
     connect(updater, &AndroidUpdater::progressChanged, this, &AboutModel::updateChanged);
     connect(updater, &AndroidUpdater::updateInfoChanged, this, &AboutModel::updateChanged);
+    connect(updater, &AndroidUpdater::releaseHistoryChanged, this, &AboutModel::releaseHistoryChanged);
     connect(updater, &AndroidUpdater::silentUpdateFound, this, [this]() {
         if (m_notifyOnSilentUpdate && actionsDispatcher()) {
             actionsDispatcher()->dispatch("about-musescore");
@@ -70,6 +72,27 @@ void AboutModel::openAuthorPage() const
     QDesktopServices::openUrl(QUrl(QStringLiteral("https://space.bilibili.com/65320474")));
 }
 
+void AboutModel::openSourceCode() const
+{
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/780566922/MuseScore-Android")));
+}
+
+QString AboutModel::licenseText() const
+{
+    QFile file(QStringLiteral(":/qt/qml/MuseScore/AppShell/resources/GPL-3.0.txt"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    return QString::fromUtf8(file.readAll());
+}
+
+void AboutModel::openLicense() const
+{
+    if (interactive()) {
+        interactive()->open("musescore://about/license");
+    }
+}
+
 void AboutModel::onAboutOpened()
 {
     AndroidUpdater* updater = AndroidUpdater::instance();
@@ -83,11 +106,42 @@ void AboutModel::onAboutOpened()
     }
 }
 
+void AboutModel::onReleaseHistoryOpened()
+{
+    AndroidUpdater::instance()->loadReleaseHistory();
+}
+
+void AboutModel::openReleaseHistory() const
+{
+    if (interactive()) {
+        interactive()->open("musescore://about/releasehistory");
+    }
+}
+
+void AboutModel::loadReleaseHistory()
+{
+    AndroidUpdater::instance()->loadReleaseHistory();
+}
+
+QVariantList AboutModel::releaseHistory() const
+{
+    return AndroidUpdater::instance()->releaseHistory();
+}
+
+bool AboutModel::releaseHistoryLoading() const
+{
+    return AndroidUpdater::instance()->releaseHistoryLoading();
+}
+
+QString AboutModel::releaseHistoryError() const
+{
+    return AndroidUpdater::instance()->releaseHistoryError();
+}
+
 void AboutModel::checkForUpdate()
 {
     AndroidUpdater::instance()->checkForUpdate();
 }
-
 void AboutModel::downloadAndInstall()
 {
     AndroidUpdater::instance()->downloadAndInstall();

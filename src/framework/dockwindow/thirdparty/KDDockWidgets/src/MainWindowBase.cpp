@@ -740,6 +740,11 @@ LayoutSaver::MainWindow MainWindowBase::serialize() const
     m.options = options();
     m.geometry = windowGeometry();
     m.normalGeometry = normalGeometry();
+    if (!m.normalGeometry.isValid() || m.normalGeometry.isNull()) {
+        // Android/QtQuick full-screen windows don't report a normal geometry;
+        // fall back to the current geometry so LayoutSaver can validate and restore the layout.
+        m.normalGeometry = m.geometry;
+    }
     m.isVisible = isVisible();
     m.uniqueName = uniqueName();
     m.screenIndex = screenNumberForWidget(this);

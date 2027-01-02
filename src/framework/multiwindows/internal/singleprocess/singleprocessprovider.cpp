@@ -58,7 +58,7 @@ bool SingleProcessProvider::isProjectAlreadyOpened(const muse::io::path_t& proje
     for (const auto& ctx : application()->contexts()) {
         std::shared_ptr<IProjectProvider> pp = projectProvider(ctx);
         if (!pp) {
-            LOGW() << "Not found implementation of IProjectProvider for context: " << ctx->id;
+            // Contexts that do not host a project window have no provider.
             continue;
         }
 
@@ -74,7 +74,7 @@ void SingleProcessProvider::activateWindowWithProject(const muse::io::path_t& pr
     for (const auto& ctx : application()->contexts()) {
         std::shared_ptr<IProjectProvider> pp = projectProvider(ctx);
         if (!pp) {
-            LOGW() << "Not found implementation of IProjectProvider for context: " << ctx->id;
+            // Contexts that do not host a project window have no provider.
             continue;
         }
 
@@ -97,7 +97,7 @@ bool SingleProcessProvider::isHasWindowWithoutProject() const
     for (const auto& ctx : application()->contexts()) {
         std::shared_ptr<IProjectProvider> pp = projectProvider(ctx);
         if (!pp) {
-            LOGW() << "Not found implementation of IProjectProvider for context: " << ctx->id;
+            // Contexts that do not host a project window have no provider.
             continue;
         }
 
@@ -113,7 +113,7 @@ void SingleProcessProvider::activateWindowWithoutProject(const QStringList& args
     for (const auto& ctx : application()->contexts()) {
         std::shared_ptr<IProjectProvider> pp = projectProvider(ctx);
         if (!pp) {
-            LOGW() << "Not found implementation of IProjectProvider for context: " << ctx->id;
+            // Contexts that do not host a project window have no provider.
             continue;
         }
 

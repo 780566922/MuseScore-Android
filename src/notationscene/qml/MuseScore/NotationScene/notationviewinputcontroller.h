@@ -161,6 +161,7 @@ private:
     void doZoomToWholePage();
     void zoomToTwoPages();
     void doZoomToTwoPages();
+    void centerViewport(bool centerVertically);
     void moveScreen(int direction);
     void movePage(int direction);
 

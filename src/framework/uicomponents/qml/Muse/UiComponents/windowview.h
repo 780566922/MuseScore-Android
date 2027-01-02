@@ -199,6 +199,7 @@ protected:
     QQmlEngine* m_engine = nullptr;
     QWindow* m_parentWindow = nullptr;
     QQuickView* m_view = nullptr;
+    QMetaObject::Connection m_parentWindowVisibilityConn;
 
     QQuickItem* m_contentItem = nullptr;
     int m_contentWidth = 0;
@@ -217,5 +218,6 @@ protected:
     ui::INavigationControl* m_navigationParentControl = nullptr;
 
     bool m_forceClosed = false;
+    bool m_isShown = false;
 };
 }

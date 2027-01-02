@@ -117,6 +117,6 @@ void DiagnosticsModule::onInit(const IApplication::RunMode&)
     }
 
 #else
-    LOGW() << "crash handling disabled";
+    LOGI() << "crash handling disabled";
 #endif // MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT
 }

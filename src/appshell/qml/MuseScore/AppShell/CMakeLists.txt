@@ -84,6 +84,8 @@ qt_add_qml_module(appshell_qml
         AboutDialog.qml
         AboutMusicXMLDialog.qml
         HelpDialog.qml
+        LicenseDialog.qml
+        ReleaseHistoryDialog.qml
         AppWindow.qml
         DevTools/CorruptScore/CorruptScoreDevTools.qml
         DevTools/CrashHandler/CrashHandlerDevTools.qml
@@ -121,6 +123,7 @@ qt_add_qml_module(appshell_qml
         FirstLaunchSetup/resources/MuseSounds.png
         FirstLaunchSetup/resources/VideoTutorials.png
         resources/mu_logo.svg
+        resources/GPL-3.0.txt
     IMPORTS
         ${_appshell_qml_imports}
 )

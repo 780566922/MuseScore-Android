@@ -37,8 +37,10 @@ public:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void notifyAboutHide();
 
     QDialog* m_dialog = nullptr;
+    bool m_hidden = true;
     std::function<void()> m_onShownCallBack;
     std::function<void()> m_onHideCallBack;
 };

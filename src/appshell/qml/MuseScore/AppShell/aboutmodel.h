@@ -23,6 +23,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantList>
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
@@ -31,6 +32,7 @@
 #include "global/iglobalconfiguration.h"
 #include "global/iapplication.h"
 #include "actions/iactionsdispatcher.h"
+#include "iinteractive.h"
 
 class QUrl;
 
@@ -46,6 +48,7 @@ class AboutModel : public QObject, public muse::Contextable
     muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
     muse::ContextInject<muse::IApplication> application = { this };
     muse::ContextInject<muse::actions::IActionsDispatcher> actionsDispatcher = { this };
+    muse::ContextInject<muse::IInteractive> interactive = { this };
 
     Q_PROPERTY(QString updateState READ updateState NOTIFY updateChanged)
     Q_PROPERTY(QString updateStatusText READ updateStatusText NOTIFY updateChanged)
@@ -57,6 +60,9 @@ class AboutModel : public QObject, public muse::Contextable
     Q_PROPERTY(bool updateInstalling READ updateInstalling NOTIFY updateChanged)
     Q_PROPERTY(bool updateDownloadFailed READ updateDownloadFailed NOTIFY updateChanged)
     Q_PROPERTY(bool notifyOnSilentUpdate READ notifyOnSilentUpdate WRITE setNotifyOnSilentUpdate)
+    Q_PROPERTY(QVariantList releaseHistory READ releaseHistory NOTIFY releaseHistoryChanged)
+    Q_PROPERTY(bool releaseHistoryLoading READ releaseHistoryLoading NOTIFY releaseHistoryChanged)
+    Q_PROPERTY(QString releaseHistoryError READ releaseHistoryError NOTIFY releaseHistoryChanged)
 
 public:
     explicit AboutModel(QObject* parent = nullptr);
@@ -73,8 +79,14 @@ public:
 
     Q_INVOKABLE QString authorName() const;
     Q_INVOKABLE void openAuthorPage() const;
+    Q_INVOKABLE void openSourceCode() const;
+    Q_INVOKABLE void openLicense() const;
+    Q_INVOKABLE QString licenseText() const;
 
     Q_INVOKABLE void onAboutOpened();
+    Q_INVOKABLE void onReleaseHistoryOpened();
+    Q_INVOKABLE void openReleaseHistory() const;
+    Q_INVOKABLE void loadReleaseHistory();
     Q_INVOKABLE void checkForUpdate();
     Q_INVOKABLE void downloadAndInstall();
     Q_INVOKABLE void ignoreUpdate();
@@ -88,6 +100,9 @@ public:
     bool updateBusy() const;
     bool updateInstalling() const;
     bool updateDownloadFailed() const;
+    QVariantList releaseHistory() const;
+    bool releaseHistoryLoading() const;
+    QString releaseHistoryError() const;
 
     Q_INVOKABLE void copyRevisionToClipboard() const;
 
@@ -98,6 +113,7 @@ public:
 
 signals:
     void updateChanged();
+    void releaseHistoryChanged();
 
 private:
     bool m_notifyOnSilentUpdate = false;

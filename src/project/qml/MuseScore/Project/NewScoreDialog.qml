@@ -95,6 +95,7 @@ StyledDialogView {
 
             Component.onCompleted: {
                 preferredScoreCreationMode = newScoreModel.preferredScoreCreationMode()
+                applyPreferredScoreCreationMode()
             }
 
             onDone: {

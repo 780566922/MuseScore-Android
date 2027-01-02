@@ -87,6 +87,9 @@
 #include "engraving/dom/stafftype.h"
 #include "engraving/dom/stafftypechange.h"
 #include "engraving/dom/system.h"
+#include "engraving/dom/tempotext.h"
+#include "engraving/dom/tempo.h"
+#include "engraving/dom/segment.h"
 #include "engraving/dom/tuplet.h"
 #include "engraving/dom/utils.h"
 #include "engraving/editing/editchord.h"
@@ -5143,6 +5146,32 @@ void NotationInteraction::addBoxes(BoxType boxType, int count, AddBoxesTarget ta
     }
 
     addBoxes(boxType, count, beforeBoxIndex, moveSignaturesClefs);
+}
+
+void NotationInteraction::appendMeasures(int count)
+{
+    if (count < 1) {
+        return;
+    }
+
+    Score* sc = score();
+    if (!sc) {
+        return;
+    }
+
+    startEdit(TranslatableString("undoableAction", "Add %Ln measure(s)", nullptr, count));
+
+    mu::engraving::Score::InsertMeasureOptions options;
+    options.createEmptyMeasures = false;
+    options.moveSignaturesClef = true;
+    options.needDeselectAll = false;
+    options.cloneBoxToAllParts = true;
+
+    for (int i = 0; i < count; ++i) {
+        sc->insertMeasure(ElementType::MEASURE, nullptr, options);
+    }
+
+    apply();
 }
 
 void NotationInteraction::addBoxes(BoxType boxType, int count, int beforeBoxIndex, bool moveSignaturesClef)

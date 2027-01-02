@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVector>
 #include <qqmlintegration.h>
 
@@ -34,6 +35,9 @@ class AndroidUpdater : public QObject
     Q_PROPERTY(bool hasUpdate READ hasUpdate NOTIFY updateInfoChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList releaseHistory READ releaseHistory NOTIFY releaseHistoryChanged)
+    Q_PROPERTY(bool releaseHistoryLoading READ releaseHistoryLoading NOTIFY releaseHistoryChanged)
+    Q_PROPERTY(QString releaseHistoryError READ releaseHistoryError NOTIFY releaseHistoryChanged)
 
 public:
     explicit AndroidUpdater(QObject* parent = nullptr);
@@ -52,11 +56,15 @@ public:
     bool hasUpdate() const { return m_hasUpdate; }
     bool busy() const { return m_state == "checking" || m_state == "downloading"; }
     QString statusText() const;
+    QVariantList releaseHistory() const;
+    bool releaseHistoryLoading() const { return m_releaseHistoryLoading; }
+    QString releaseHistoryError() const { return m_releaseHistoryError; }
 
     Q_INVOKABLE void checkForUpdate();
     Q_INVOKABLE void downloadAndInstall();
     Q_INVOKABLE void ignoreThisVersion();
     Q_INVOKABLE void retryDownload();
+    Q_INVOKABLE void loadReleaseHistory();
 
     void checkForUpdateSilent();
     bool isIgnored(const QString& version) const;
@@ -65,6 +73,7 @@ signals:
     void stateChanged();
     void progressChanged();
     void updateInfoChanged();
+    void releaseHistoryChanged();
     void silentUpdateFound();
 
 private:
@@ -78,7 +87,9 @@ private:
     void setState(const QString& state, const QString& error = QString());
     void startCheck(bool silent);
     void onCheckReplyFinished();
+    void onReleaseHistoryReplyFinished();
     void handleReleaseJson(const QByteArray& data);
+    void handleReleaseHistoryJson(const QByteArray& data);
     void startDownload();
     void startDownloadAttempt();
     void onDownloadReadyRead();
@@ -98,9 +109,12 @@ private:
 
     QNetworkAccessManager* m_nam = nullptr;
     QPointer<QNetworkReply> m_checkReply;
+    QPointer<QNetworkReply> m_historyReply;
     QPointer<QNetworkReply> m_downloadReply;
     QTimer* m_checkTimeout = nullptr;
+    QTimer* m_historyTimeout = nullptr;
     QTimer* m_downloadTimeout = nullptr;
+    QTimer* m_downloadSlowTimer = nullptr;
     QTimer* m_retryTimer = nullptr;
     QFile* m_downloadFile = nullptr;
 
@@ -109,12 +123,16 @@ private:
     QString m_latestTag;
     QString m_releaseNotes;
     QString m_errorMessage;
+    bool m_releaseHistoryLoading = false;
+    QString m_releaseHistoryError;
+    QVariantList m_releaseHistory;
     QString m_downloadPath;
     double m_progress = 0.0;
     bool m_hasUpdate = false;
     bool m_silentCheck = false;
     qint64 m_downloadReceived = 0;
     qint64 m_downloadTotal = 0;
+    qint64 m_attemptStartBytes = 0;
     int m_mirrorIndex = 0;
     QVector<Asset> m_assets;
     Asset m_selectedAsset;

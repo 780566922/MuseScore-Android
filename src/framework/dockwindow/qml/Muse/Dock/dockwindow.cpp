@@ -247,7 +247,26 @@ void DockWindow::loadPage(const QString& uri, const QVariantMap& params)
         const QString pageName = m_currentPage->objectName();
         uiConfiguration()->pageState(pageName).notification.disconnect(this);
         savePageState(pageName);
+#ifdef MUSE_MULTICONTEXT_WIP
+        //! NOTE With multiple contexts the global registry is shared between
+        //! dock windows, so clearRegistry() is intentionally a no-op. Close
+        //! the docks of the page being left and clear only this main window's
+        //! layout; otherwise their frames (for example the Home page) stay
+        //! behind as empty panels on the next page.
+        for (DockBase* dock : m_currentPage->allDocks()) {
+            if (dock->dockWidget()) {
+                dock->dockWidget()->forceClose();
+            }
+        }
+        for (DockToolBarView* toolBar : m_toolBars.list()) {
+            if (toolBar->dockWidget()) {
+                toolBar->dockWidget()->forceClose();
+            }
+        }
+        m_mainWindow->layoutWidget()->clearLayout();
+#else
         clearRegistry();
+#endif
         m_currentPage->setVisible(false);
         m_currentPage->deinit();
     }
@@ -715,7 +734,28 @@ void DockWindow::reloadCurrentPage()
 
     TRACEFUNC;
 
+#ifdef MUSE_MULTICONTEXT_WIP
+    //! NOTE With multiple contexts the global registry is shared between
+    //! dock windows, so clearRegistry() is intentionally a no-op. Close the
+    //! page's docks/toolbars and clear this main window's layout before
+    //! re-adding them, otherwise the previous frames stay in the layout and
+    //! the rebuilt panels are attached to the wrong side (e.g. after
+    //! restoring the default layout).
+    for (DockBase* dock : m_currentPage->allDocks()) {
+        if (dock->dockWidget()) {
+            dock->dockWidget()->forceClose();
+        }
+    }
+    for (DockToolBarView* toolBar : m_toolBars.list()) {
+        if (toolBar->dockWidget()) {
+            toolBar->dockWidget()->forceClose();
+        }
+    }
+    m_mainWindow->layoutWidget()->clearLayout();
+    m_currentPage->setVisible(false);
+#else
     clearRegistry();
+#endif
 
     for (DockBase* dock : m_currentPage->allDocks()) {
         dock->deinit();

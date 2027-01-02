@@ -358,6 +358,12 @@ muse::io::path_t ProjectConfiguration::defaultSavingFilePath(INotationProjectPtr
             } else {
                 filename = io::filename(projectPath, true);
             }
+        } else if (io::suffix(projectPath) == engraving::MSCX) {
+            // An uncompressed score is a folder containing its main .mscx file.
+            // Name the default saving file after the main file itself rather
+            // than after the container folder (which can be arbitrary).
+            folderPath = io::dirpath(io::dirpath(projectPath));
+            filename = io::filename(projectPath, false);
         } else {
             projectPath = engraving::containerPath(projectPath);
             folderPath = io::dirpath(projectPath);

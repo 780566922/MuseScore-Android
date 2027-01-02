@@ -59,7 +59,7 @@ StyledDialogView {
             id: navPanel
             name: "EditMidiMappingDialog"
             section: root.navigationSection
-            enabled: root.enabled && root.visible
+            enabled: root.isOpened
             order: 1
         }
 

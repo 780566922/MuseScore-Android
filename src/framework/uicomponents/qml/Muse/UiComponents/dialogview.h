@@ -124,5 +124,6 @@ private:
     QPointF m_dragFilteredScreenPos;
     bool m_dragFilterInitialized = false;
     QElapsedTimer m_dragMoveThrottle;
+    bool m_windowRegistered = false;
 };
 }

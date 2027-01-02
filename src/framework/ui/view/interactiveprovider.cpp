@@ -190,7 +190,9 @@ RetVal<Val> InteractiveProvider::openSync(const UriQuery& q)
     });
 
     promise.onReject(this, [&rv, &loop](int code, const std::string& err) {
-        LOGE() << code << " " << err;
+        if (code != static_cast<int>(Ret::Code::Cancel)) {
+            LOGE() << code << " " << err;
+        }
         rv.ret = make_ret(code, err);
         loop.quit();
     });

@@ -51,6 +51,15 @@ ApplicationWindow {
 
     color: ui.theme.backgroundPrimaryColor
 
+    //! Android platform metrics (0/1 on the other platforms): Java applies a
+    //! base Qt scale for phone-sized displays and reports the actual window
+    //! insets including system bars and display cutouts.
+    readonly property real androidUiScale: bridge.androidUiScale
+    readonly property int safeInsetLeft: bridge.safeInsetLeft
+    readonly property int safeInsetTop: bridge.safeInsetTop
+    readonly property int safeInsetRight: bridge.safeInsetRight
+    readonly property int safeInsetBottom: bridge.safeInsetBottom
+
     Component.onCompleted: {
         ui.rootItem = root.contentItem
         titleProvider.load()

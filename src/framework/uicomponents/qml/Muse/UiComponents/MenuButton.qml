@@ -41,6 +41,16 @@ FlatButton {
         menuLoader.toggleOpened(menuModel, x, y)
     }
 
+    function openMenu() {
+        menuLoader.parent = root
+
+        if (root.menuAlign !== 0) {
+            menuLoader.toggleOpenedWithAlign(root.menuModel, root.menuAlign)
+        } else {
+            menuLoader.toggleOpened(root.menuModel, root.menuOffsetX, root.menuOffsetY)
+        }
+    }
+
     enabled: visible
 
     icon: IconCode.MENU_THREE_DOTS
@@ -58,12 +68,6 @@ FlatButton {
     }
 
     onClicked: {
-        menuLoader.parent = root
-
-        if (root.menuAlign !== 0) {
-            menuLoader.toggleOpenedWithAlign(root.menuModel, root.menuAlign)
-        } else {
-            menuLoader.toggleOpened(root.menuModel, root.menuOffsetX, root.menuOffsetY)
-        }
+        root.openMenu()
     }
 }

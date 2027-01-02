@@ -31,6 +31,10 @@ void DummyMidiOutPort::init()
 {
 }
 
+void DummyMidiOutPort::deinit()
+{
+}
+
 MidiDeviceList DummyMidiOutPort::availableDevices() const
 {
     MidiDevice d;
@@ -40,6 +44,11 @@ MidiDeviceList DummyMidiOutPort::availableDevices() const
 }
 
 async::Notification DummyMidiOutPort::availableDevicesChanged() const
+{
+    return {};
+}
+
+async::Notification DummyMidiOutPort::deviceChanged() const
 {
     return {};
 }

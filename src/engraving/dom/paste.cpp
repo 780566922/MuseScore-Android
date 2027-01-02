@@ -543,7 +543,7 @@ bool Score::cmdPaste(const IMimeData* ms, MuseScoreView* view, Fraction scale)
     }
 
     if (m_selection.isNone()) {
-        LOGE() << "No target selection";
+        LOGD() << "No target selection";
         MScore::setError(MsError::NO_DEST);
         return false;
     }

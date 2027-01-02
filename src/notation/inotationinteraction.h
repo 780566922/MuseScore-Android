@@ -188,6 +188,8 @@ public:
 
     virtual void addBoxes(BoxType boxType, int count, AddBoxesTarget target) = 0;
     virtual void addBoxes(BoxType boxType, int count, int beforeBoxIndex, bool insertAfter) = 0;
+    //! NOTE Append measures at the end of the score without selecting or scrolling them.
+    virtual void appendMeasures(int count) = 0;
 
     virtual void copySelection() = 0;
     virtual void repeatSelection() = 0;

@@ -406,8 +406,14 @@ muse::modularity::ContextPtr GuiApp::setupNewContext()
     // https://github.com/musescore/MuseScore/issues/29630
     // Transparency will be removed after the page loads.
     m_window = dynamic_cast<QQuickWindow*>(obj);
+#ifndef Q_OS_ANDROID
+    // The Android QPA does not support changing window opacity.
     m_window->setOpacity(0.01);
+#endif
     m_window->setVisible(true);
+#ifdef Q_OS_ANDROID
+    m_window->setWindowState(Qt::WindowMaximized);
+#endif
 
     startupScenario()->runAfterSplashScreen();
 

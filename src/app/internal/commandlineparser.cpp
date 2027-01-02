@@ -326,7 +326,7 @@ void CommandLineParser::parse(int argc, char** argv)
             }
 
             if (m_parser.isSet("attach-audio")) {
-            m_options->converterTask.params[MuseScoreCmdOptions::ParamKey::AudioClipPath]
+            m_options.converterTask.params[CmdOptions::ParamKey::AudioClipPath]
                 = fromUserInputPath(m_parser.value("attach-audio"));
         }
 

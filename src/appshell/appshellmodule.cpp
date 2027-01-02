@@ -88,6 +88,8 @@ void AppShellModule::resolveImports()
         ir->registerPageUri(Uri("musescore://devtools"));
 
         ir->registerQmlUri(Uri("musescore://about/musescore"), "MuseScore.AppShell", "AboutDialog");
+        ir->registerQmlUri(Uri("musescore://about/releasehistory"), "MuseScore.AppShell", "ReleaseHistoryDialog");
+        ir->registerQmlUri(Uri("musescore://about/license"), "MuseScore.AppShell", "LicenseDialog");
         ir->registerQmlUri(Uri("musescore://about/musicxml"), "MuseScore.AppShell", "AboutMusicXMLDialog");
         ir->registerQmlUri(Uri("musescore://help/local"), "MuseScore.AppShell", "HelpDialog");
         ir->registerQmlUri(Uri("musescore://welcomedialog"), "MuseScore.AppShell", "WelcomeDialog");

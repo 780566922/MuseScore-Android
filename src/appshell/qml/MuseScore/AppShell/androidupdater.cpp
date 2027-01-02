@@ -66,6 +66,22 @@ AndroidUpdater::AndroidUpdater(QObject* parent)
         }
     });
 
+    m_historyTimeout = new QTimer(this);
+    m_historyTimeout->setSingleShot(true);
+    m_historyTimeout->setInterval(15000);
+    connect(m_historyTimeout, &QTimer::timeout, this, [this]() {
+        if (m_historyReply) {
+            QNetworkReply* r = m_historyReply;
+            m_historyReply = nullptr;
+            r->disconnect(this);
+            r->abort();
+            r->deleteLater();
+        }
+        m_releaseHistoryLoading = false;
+        m_releaseHistoryError = tr("加载版本历史超时，请稍后再试");
+        emit releaseHistoryChanged();
+    });
+
     m_downloadTimeout = new QTimer(this);
     m_downloadTimeout->setSingleShot(true);
     m_downloadTimeout->setInterval(45000);
@@ -85,12 +101,31 @@ AndroidUpdater::AndroidUpdater(QObject* parent)
     m_retryTimer->setInterval(400);
     connect(m_retryTimer, &QTimer::timeout, this, &AndroidUpdater::startDownloadAttempt);
 
+    m_downloadSlowTimer = new QTimer(this);
+    m_downloadSlowTimer->setSingleShot(true);
+    m_downloadSlowTimer->setInterval(12000);
+    connect(m_downloadSlowTimer, &QTimer::timeout, this, [this]() {
+        if (m_state != "downloading" || !m_downloadReply) {
+            return;
+        }
+        const qint64 receivedThisAttempt = m_downloadReceived - m_attemptStartBytes;
+        if (receivedThisAttempt >= 128 * 1024) {
+            return;
+        }
+        QNetworkReply* r = m_downloadReply;
+        m_downloadReply = nullptr;
+        r->disconnect(this);
+        r->abort();
+        r->deleteLater();
+        failDownloadAttempt(tr("下载速度过慢"));
+    });
+
     m_mirrors = QStringList {
-        QStringLiteral("https://gh-proxy.com/"),
+        QString(),
         QStringLiteral("https://gh-proxy.org/"),
+        QStringLiteral("https://gh-proxy.com/"),
         QStringLiteral("https://ghfast.top/"),
-        QStringLiteral("https://ghproxy.net/"),
-        QString()
+        QStringLiteral("https://ghproxy.net/")
     };
 
     cleanupInstalledUpdatePackage();
@@ -126,8 +161,7 @@ QString AndroidUpdater::currentVersion() const
 }
 
 QString AndroidUpdater::statusText() const
-{
-    if (m_state == "idle") {
+{    if (m_state == "idle") {
         return tr("尚未检查更新");
     } else if (m_state == "checking") {
         return tr("正在检查更新…");
@@ -168,12 +202,25 @@ void AndroidUpdater::cancelCheck()
         r->abort();
         r->deleteLater();
     }
+    if (m_historyTimeout) {
+        m_historyTimeout->stop();
+    }
+    if (m_historyReply) {
+        QNetworkReply* r = m_historyReply;
+        m_historyReply = nullptr;
+        r->disconnect(this);
+        r->abort();
+        r->deleteLater();
+    }
 }
 
 void AndroidUpdater::cancelDownload()
 {
     if (m_downloadTimeout) {
         m_downloadTimeout->stop();
+    }
+    if (m_downloadSlowTimer) {
+        m_downloadSlowTimer->stop();
     }
     if (m_retryTimer) {
         m_retryTimer->stop();
@@ -233,8 +280,7 @@ void AndroidUpdater::ignoreThisVersion()
     }
 }
 
-void AndroidUpdater::checkForUpdate()
-{
+void AndroidUpdater::checkForUpdate(){
     startCheck(false);
 }
 
@@ -259,6 +305,7 @@ void AndroidUpdater::startCheck(bool silent)
     req.setRawHeader("User-Agent", QStringLiteral("MuseScore-Android/%1").arg(currentVersion()).toLatin1());
     req.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
 
     m_checkReply = m_nam->get(req);
     QNetworkReply* reply = m_checkReply;
@@ -304,6 +351,23 @@ static QString stripTagPrefix(QString version)
         version.remove(0, 1);
     }
     return version;
+}
+
+static QString plainReleaseNotes(QString notes)
+{
+    notes.replace(QStringLiteral("`"), QString());
+    notes.replace(QStringLiteral("**"), QString());
+    QStringList lines = notes.split('\n');
+    for (QString& line : lines) {
+        int i = 0;
+        while (i < line.size() && line.at(i) == '#') {
+            ++i;
+        }
+        if (i > 0 && i < line.size() && line.at(i).isSpace()) {
+            line = line.mid(i).trimmed();
+        }
+    }
+    return lines.join('\n').trimmed();
 }
 
 QVector<int> AndroidUpdater::versionNumbers(const QString& version)
@@ -380,6 +444,113 @@ bool AndroidUpdater::pickAsset()
     }
     m_selectedAsset = m_assets.at(idx);
     return true;
+}
+
+QVariantList AndroidUpdater::releaseHistory() const
+{
+    return m_releaseHistory;
+}
+
+void AndroidUpdater::loadReleaseHistory()
+{
+    if (m_releaseHistoryLoading) {
+        return;
+    }
+
+    if (m_historyReply) {
+        QNetworkReply* r = m_historyReply;
+        m_historyReply = nullptr;
+        r->disconnect(this);
+        r->abort();
+        r->deleteLater();
+    }
+    if (m_historyTimeout) {
+        m_historyTimeout->stop();
+    }
+
+    m_releaseHistoryLoading = true;
+    m_releaseHistoryError.clear();
+    emit releaseHistoryChanged();
+
+    QNetworkRequest req{QUrl(QStringLiteral("https://api.github.com/repos/%1/releases?per_page=100").arg(UPDATE_REPO))};
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setRawHeader("User-Agent", QStringLiteral("MuseScore-Android/%1").arg(currentVersion()).toLatin1());
+    req.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+
+    m_historyReply = m_nam->get(req);
+    QNetworkReply* reply = m_historyReply;
+    connect(reply, &QNetworkReply::finished, this, &AndroidUpdater::onReleaseHistoryReplyFinished);
+    m_historyTimeout->start();
+}
+
+void AndroidUpdater::onReleaseHistoryReplyFinished()
+{
+    QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+    if (!reply) {
+        return;
+    }
+    if (reply != m_historyReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_historyReply = nullptr;
+    m_historyTimeout->stop();
+
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray data = reply->readAll();
+    const QNetworkReply::NetworkError err = reply->error();
+    const QString errString = reply->errorString();
+    reply->deleteLater();
+
+    m_releaseHistoryLoading = false;
+    if (err != QNetworkReply::NoError || status < 200 || status >= 300) {
+        m_releaseHistoryError = status > 0
+            ? QStringLiteral("HTTP %1 %2").arg(status).arg(errString)
+            : errString;
+        emit releaseHistoryChanged();
+        return;
+    }
+
+    handleReleaseHistoryJson(data);
+}
+
+void AndroidUpdater::handleReleaseHistoryJson(const QByteArray& data)
+{
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
+        m_releaseHistoryError = tr("服务器返回的版本历史无法解析");
+        emit releaseHistoryChanged();
+        return;
+    }
+
+    QVariantList list;
+    const QJsonArray releases = doc.array();
+    for (const QJsonValue& value : releases) {
+        const QJsonObject obj = value.toObject();
+        if (obj.value(QStringLiteral("draft")).toBool()) {
+            continue;
+        }
+        const QString tag = obj.value(QStringLiteral("tag_name")).toString().trimmed();
+        const QString version = stripTagPrefix(tag);
+        if (version.isEmpty()) {
+            continue;
+        }
+        QVariantMap item;
+        item.insert(QStringLiteral("version"), version);
+        item.insert(QStringLiteral("tag"), tag);
+        item.insert(QStringLiteral("notes"), plainReleaseNotes(obj.value(QStringLiteral("body")).toString()));
+        const QString publishedAt = obj.value(QStringLiteral("published_at")).toString();
+        item.insert(QStringLiteral("publishedAt"), publishedAt.left(10));
+        item.insert(QStringLiteral("prerelease"), obj.value(QStringLiteral("prerelease")).toBool());
+        list.append(item);
+    }
+
+    m_releaseHistory = list;
+    m_releaseHistoryError.clear();
+    emit releaseHistoryChanged();
 }
 
 void AndroidUpdater::handleReleaseJson(const QByteArray& data)
@@ -513,6 +684,7 @@ void AndroidUpdater::startDownloadAttempt()
     const QString mirror = m_mirrors.at(m_mirrorIndex);
     const QString downloadUrl = mirror.isEmpty() ? m_selectedAsset.url : mirror + m_selectedAsset.url;
     m_downloadReceived = 0;
+    m_attemptStartBytes = 0;
     m_progress = 0.0;
     emit progressChanged();
 
@@ -540,6 +712,7 @@ void AndroidUpdater::startDownloadAttempt()
     });
     connect(reply, &QNetworkReply::finished, this, &AndroidUpdater::onDownloadFinished);
     m_downloadTimeout->start();
+    m_downloadSlowTimer->start();
 }
 
 void AndroidUpdater::onDownloadReadyRead()
@@ -584,6 +757,7 @@ void AndroidUpdater::onDownloadFinished()
     }
     m_downloadReply = nullptr;
     m_downloadTimeout->stop();
+    m_downloadSlowTimer->stop();
 
     // Drain anything left in the reply buffer.
     bool writeFailed = false;
@@ -679,6 +853,9 @@ void AndroidUpdater::finishDownloadSuccess()
 
 void AndroidUpdater::failDownloadAttempt(const QString& error)
 {
+    if (m_downloadSlowTimer) {
+        m_downloadSlowTimer->stop();
+    }
     if (m_downloadFile) {
         m_downloadFile->close();
         delete m_downloadFile;

@@ -106,13 +106,15 @@ cmake -S . -B build.android -G Ninja \
 # 2. 编译 native 库
 cd build.android && ninja -k 0 MuseScoreStudio
 
-# 3. 打包 APK
+# 3. 打包 Release APK（对外分发用）
 cp src/app/libMuseScoreStudio_arm64-v8a.so src/app/android-build/libs/arm64-v8a/
-cd src/app/android-build && ./gradlew assembleDebug --offline -q
+cd src/app/android-build && ./gradlew assembleRelease --offline -q
 
 # APK 位置：
-# build.android/src/app/android-build/build/outputs/apk/debug/android-build-debug.apk
+# build.android/src/app/android-build/build/outputs/apk/release/android-build-release.apk
 ```
+
+对外上传到 GitHub Releases 的必须是上面的 release 包（`debuggable=false`，正式签名）；调试时可继续用 `assembleDebug`，但不要上传 debug 包。
 
 应用图标与安卓权限在 `src/app/CMakeLists.txt` 中通过 Qt 的 `QT_ANDROID_APP_ICON`、`QT_ANDROID_PERMISSIONS` 属性声明，重新 configure 不会丢失。
 

@@ -92,6 +92,7 @@ public:
     bool isAndroidSafStagedPath(const io::path_t& path) const override;
     Ret commitAndroidSafSave(const io::path_t& stagedFile) const override;
     Ret commitAndroidSafSaveMulti(const io::paths_t& stagedFiles, const io::path_t& baseStagedFile) const override;
+    io::path_t stageAndroidContentUri(const QString& uri) const override;
 #endif
 
     // dirs

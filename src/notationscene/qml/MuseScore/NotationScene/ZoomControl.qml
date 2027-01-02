@@ -33,9 +33,13 @@ RowLayout {
     property alias maxZoomPercentage: zoomInputField.maxValue
     property var availableZoomList: []
 
+    readonly property bool touchFriendly: Qt.platform.os === "android"
+
     property NavigationPanel navigationPanel: null
     property int navigationOrderMin: 0
-    readonly property int navigationOrderMax: menuButton.navigation.order
+    readonly property int navigationOrderMax: root.touchFriendly
+                                                  ? zoomMenuButton.navigation.order
+                                                  : menuButton.navigation.order
 
     signal changeZoomPercentageRequested(var newZoomPercentage)
     signal changeZoomRequested(var zoomId)
@@ -49,6 +53,8 @@ RowLayout {
         icon: IconCode.ZOOM_OUT
         iconFont: ui.theme.toolbarIconsFont
 
+        Layout.preferredWidth: root.touchFriendly ? 32 : height
+        Layout.preferredHeight: 28
         width: height
         height: 28
         transparent: true
@@ -64,11 +70,13 @@ RowLayout {
 
     FlatButton {
         id: zoomInButton
-        Layout.leftMargin: 4
+        Layout.leftMargin: root.touchFriendly ? 0 : 4
 
         icon: IconCode.ZOOM_IN
         iconFont: ui.theme.toolbarIconsFont
 
+        Layout.preferredWidth: root.touchFriendly ? 32 : height
+        Layout.preferredHeight: 28
         width: height
         height: 28
         transparent: true
@@ -82,7 +90,51 @@ RowLayout {
         }
     }
 
+    MenuButton {
+        id: zoomMenuButton
+        visible: root.touchFriendly
+        Layout.leftMargin: 2
+        Layout.preferredHeight: 28
+        Layout.preferredWidth: Math.max(78, implicitWidth)
+
+        transparent: true
+
+        contentItem: Item {
+            implicitWidth: zoomLabelRow.implicitWidth + 8
+            implicitHeight: 28
+
+            RowLayout {
+                id: zoomLabelRow
+                anchors.centerIn: parent
+                spacing: 1
+
+                StyledTextLabel {
+                    text: root.currentZoomPercentage + "%"
+                    font: ui.theme.bodyFont
+                    color: ui.theme.fontPrimaryColor
+                }
+
+                StyledIconLabel {
+                    iconCode: IconCode.SMALL_ARROW_DOWN
+                    font: ui.theme.iconsFont
+                    color: ui.theme.fontPrimaryColor
+                }
+            }
+        }
+
+        navigation.panel: root.navigationPanel
+        navigation.order: zoomInButton.navigation.order + 1
+        accessible.name: qsTrc("notation", "Zoom menu")
+
+        menuModel: root.availableZoomList
+        menuAnchorItem: ui.rootItem
+        onHandleMenuItem: function(itemId) {
+            root.changeZoomRequested(itemId)
+        }
+    }
+
     Row {
+        visible: !root.touchFriendly
         Layout.leftMargin: 12
         Layout.fillHeight: true
 
@@ -115,14 +167,16 @@ RowLayout {
 
     MenuButton {
         id: menuButton
-        Layout.leftMargin: 4
-        Layout.preferredWidth: 20
+        visible: !root.touchFriendly
+        Layout.leftMargin: root.touchFriendly ? 0 : 4
+        Layout.preferredWidth: root.touchFriendly ? 0 : 20
+        Layout.preferredHeight: 28
         height: 28
 
         icon: IconCode.SMALL_ARROW_DOWN
 
         navigation.panel: root.navigationPanel
-        navigation.order: zoomInputField.navigation.order + 1
+        navigation.order: zoomMenuButton.navigation.order + 1
         accessible.name: qsTrc("notation", "Zoom menu")
 
         menuModel: root.availableZoomList
